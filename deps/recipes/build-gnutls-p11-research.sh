@@ -11,7 +11,11 @@ cp "$root/deps/p11-kit-0.25.3/common/pkcs11.h" "$root/deps/p11-kit-0.25.3/common
 cp "$root/build/p11-kit-qnx-research/p11-kit/libp11-kit.so.0.3.1" "$prefix/lib/"
 ln -sfn libp11-kit.so.0.3.1 "$prefix/lib/libp11-kit.so.0"
 ln -sfn libp11-kit.so.0 "$prefix/lib/libp11-kit.so"
-cp "$root/build/p11-kit-qnx-research/meson-private/p11-kit-1.pc" "$prefix/lib/pkgconfig/"
+# Stage the cross-build prefix only in pkg-config. QNX loads the bundled
+# trust module via an absolute path supplied by the browser at startup.
+sed "s|^prefix=/usr/local/uniends-p11$|prefix=$prefix|" \
+    "$root/build/p11-kit-qnx-research/meson-private/p11-kit-1.pc" > "$prefix/lib/pkgconfig/p11-kit-1.pc"
+grep -Fx "prefix=$prefix" "$prefix/lib/pkgconfig/p11-kit-1.pc"
 cd "$root/build/gnutls-p11-research"
 export CC="python3 $task/qnx-compiler.py c"
 export AR=$QNX_TARGET/bin/arm-blackberry-qnx8eabi-ar

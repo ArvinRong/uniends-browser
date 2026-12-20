@@ -82,7 +82,7 @@ try {
     $hostFile = "$stage/modern-cascades-host.so"
     $arm = "$env:QNX_TARGET/armle-v7"
     # The Cascades library list needs RTTI even when the host itself loads successfully.
-    $flags = @('-V4.8.3,gcc_ntoarmv7le_cpp-ne','-lang-c++','-O2','-Wc,-std=gnu++11','-fPIC','-shared','-frtti',
+    $flags = @('-V4.8.3,gcc_ntoarmv7le_cpp-ne','-lang-c++','-O2','-Wc,-std=gnu++11','-DQT_NO_DEBUG','-fPIC','-shared','-frtti',
         '-fno-exceptions',"-L$arm/usr/lib/qt4/lib","-L$arm/lib/gcc/4.6.3",'-Wl,-z,defs','-Wl,--allow-shlib-undefined')
     $libs = @("$deps/libsqlite3-qnx.a","$deps/libbb10-aeabi.a",'-lbbcascades','-lbbdevice','-lbbsystem','-lbb','-lQtCore',
         '-lQtGui','-lbps','-lscreen','-lclipboard','-lm','-o',$hostFile)

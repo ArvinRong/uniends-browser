@@ -13,7 +13,8 @@ args = ['-MM' if arg == '-Wp,-MM' else arg for arg in sys.argv[2:]]
 prefix = Path(os.environ['BB10_TOOLCHAIN'])
 root = Path(os.environ['BB10_DEPS'])
 clang = '/usr/bin/clang++-18' if cpp else '/usr/bin/clang-18'
-base = ['--target=armv7-none-eabi', '-D__QNX__', '-D__QNXNTO__', '-D__ARM__',
+base = [f'-ffile-prefix-map={root}=/build/deps', f'-ffile-prefix-map={prefix}=/build/qnx',
+        '--target=armv7-none-eabi', '-D__QNX__', '-D__QNXNTO__', '-D__ARM__',
         '-D__LITTLEENDIAN__', '-D_QNX_SOURCE', '-D_NO_CPP_INLINES', '-D_Const_return=',
         '-femulated-tls', '-march=armv7-a', '-mfloat-abi=softfp', '-mfpu=neon-vfpv3',
         '-mthumb', '-fPIC', '-nostdinc', '-DBB10_USE_LIBCPP']
