@@ -19,7 +19,7 @@ def check(bar, repo):
             payload = package.read(entry)
             if payload != (stage / asset.attrib["path"]).read_bytes():
                 raise ValueError(f"Staging mismatch for {entry}")
-            if entry.endswith((".so", ".so.1")) or asset.get("type") == "Qnx/Elf":
+            if entry.endswith((".so", ".so.0", ".so.1")) or asset.get("type") == "Qnx/Elf":
                 if not payload.startswith(b"\x7fELF\x01\x01") or payload[18:20] != b"\x28\x00":
                     raise ValueError(f"Expected ARM32 ELF for {entry}")
         if sorted(entries) != sorted(expected):

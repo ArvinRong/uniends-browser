@@ -7033,7 +7033,7 @@ index d5b3cce..82addf4 100644
  }
  
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index 7ca6137..3aab498 100644
+index 7ca6137..788e2fd 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -160,6 +160,10 @@ add_custom_command(
@@ -7069,7 +7069,7 @@ index 7ca6137..3aab498 100644
 +
 +if (CMAKE_SYSTEM_NAME STREQUAL "QNX" AND BB10_RESEARCH_EMBEDDED_VIEW)
 +    list(APPEND WebKit_SOURCES "${BB10_PORT_DIR}/bb10-wpe-view.c"
-+        "${BB10_PORT_DIR}/bb10-wpe-display.c" "${BB10_PORT_DIR}/bb10-screen-presenter.c" "${BB10_PORT_DIR}/bb10-wpe-bridge.c" "${BB10_PORT_DIR}/bb10-ime-offsets.c" "${BB10_PORT_DIR}/bb10-ime-dispatch.c" "${BB10_PORT_DIR}/bb10-ime-session-registry.c" "${BB10_PORT_DIR}/bb10-imf-service.c" "${BB10_PORT_DIR}/bb10-ime-key-ledger.c" "${BB10_PORT_DIR}/bb10-ime-editor-snapshot.c")
++        "${BB10_PORT_DIR}/bb10-wpe-display.c" "${BB10_PORT_DIR}/bb10-screen-presenter.c" "${BB10_PORT_DIR}/bb10-ime-offsets.c" "${BB10_PORT_DIR}/bb10-ime-dispatch.c" "${BB10_PORT_DIR}/bb10-ime-session-registry.c" "${BB10_PORT_DIR}/bb10-imf-service.c" "${BB10_PORT_DIR}/bb10-ime-key-ledger.c" "${BB10_PORT_DIR}/bb10-ime-editor-snapshot.c")
 +    list(APPEND WebKit_PRIVATE_LIBRARIES "${BB10_QNX_SCREEN_LIBRARY}")
 +endif ()
 +

@@ -38,13 +38,9 @@ void bb10_webkit_web_view_get_pinch_snapshot(WebKitWebView*,int,int,int,int,int,
 
 typedef struct { WPEDisplay* display;WebKitWebView* webview;WPEView* view;int finished,failed,screen_route,screen_alt_down,screen_alt_key_down;unsigned frames,tls_errors;
     int desktop,layout_zoom_percent;
-    gboolean incognito;
     guint recovery_source;
     void (*screen_touch_handler)(void*,unsigned,unsigned,int,int,long long);
     void* screen_touch_data;
-    /* One-shot Ctrl for the shell's key strip: the Q10 keyboard has no Ctrl,
-     * so the shell latches one and the next physical key spends it here. */
-    int ctrl_latch;
     /* Keep keyup paired with the translated keydown across modifier release. */
     unsigned char keypad_down[27];
     /* JavaScript dialog waiting for the host; referenced until answered or abandoned. */
@@ -447,15 +443,11 @@ static void install_baidu_feed_scroll_quirk(WebKitWebView* view)
     webkit_user_content_manager_add_script(webkit_web_view_get_user_content_manager(view), script);
     webkit_user_script_unref(script);
 }
-/* An ephemeral diagnostic can collect test traces. Incognito user pages never opt in. */
-typedef enum { SESSION_NORMAL, SESSION_INCOGNITO, SESSION_EPHEMERAL_PROBE } BrowserSessionMode;
-static BrowserSessionMode probe_session_mode(void)
-{return !g_strcmp0(g_getenv("BB10_RESEARCH_EPHEMERAL"),"1")?SESSION_EPHEMERAL_PROBE:SESSION_NORMAL;}
+typedef enum { SESSION_NORMAL, SESSION_INCOGNITO } BrowserSessionMode;
 static void* create_browser(const char* group,const char* id,int width,int height,BrowserSessionMode mode)
 {
     BrowserProbe* b=g_new0(BrowserProbe,1);GError* error=NULL;
-    const gboolean ephemeral=mode!=SESSION_NORMAL,incognito=mode==SESSION_INCOGNITO;
-    b->incognito=incognito;
+    const gboolean ephemeral=mode==SESSION_INCOGNITO;
     bb10_script_dialog_policy_init(&b->dialog_policy);
     b->display=id ? bb10_wpe_display_new_identified(group,id) : bb10_wpe_display_new(NULL);
     if(!b->display || !wpe_display_connect(b->display,&error))goto fail;
@@ -513,10 +505,8 @@ BB10_RESEARCH_API int bb10_research_browser_probe_prepare_window(void* handle,in
     BrowserProbe* b=handle;
     return b && bb10_wpe_view_prepare_window(b->view,width,height);
 }
-BB10_RESEARCH_API void* bb10_research_browser_probe_new(void)
-{return create_browser(NULL,NULL,0,0,probe_session_mode());}
 BB10_RESEARCH_API void* bb10_research_browser_probe_new_identified(const char* group,const char* id,int width,int height)
-{if(!group || !id || width<=0 || height<=0)return NULL;return create_browser(group,id,width,height,probe_session_mode());}
+{if(!group || !id || width<=0 || height<=0)return NULL;return create_browser(group,id,width,height,SESSION_NORMAL);}
 BB10_RESEARCH_API void* bb10_research_browser_probe_new_session(const char* group,const char* id,int width,int height,int incognito)
 {
     if(incognito!=0 && incognito!=1)return NULL;
@@ -525,8 +515,6 @@ BB10_RESEARCH_API void* bb10_research_browser_probe_new_session(const char* grou
     if(!group || !id || width<=0 || height<=0)return NULL;
     return create_browser(group,id,width,height,mode);
 }
-BB10_RESEARCH_API int bb10_research_browser_probe_identified(void* handle,const char* group,const char* id)
-{BrowserProbe* b=handle;return b && bb10_wpe_view_native_matches(b->view,group,id);}
 BB10_RESEARCH_API void bb10_research_browser_probe_resize(void* handle,int width,int height)
 {BrowserProbe* b=handle;if(b && width>0 && height>0)wpe_view_resized(b->view,width,height);}
 BB10_RESEARCH_API int bb10_research_browser_probe_native_visible(void* handle,int visible)
@@ -546,8 +534,6 @@ BB10_RESEARCH_API int bb10_research_browser_probe_reclaim_ime(void* handle)
     g_clear_object(&context);
     return reclaimed;
 }
-BB10_RESEARCH_API int bb10_research_browser_probe_native_size(void* handle,int width,int height)
-{BrowserProbe* b=handle;return b && bb10_wpe_view_native_matches_size(b->view,width,height);}
 /* Pixels of the frame on screen, for the selection magnifier: premultiplied
  * ARGB8888, dst_stride bytes per row. Only this process's own window is
  * read. Returns 1 and fills view_width/view_height on success. */
@@ -1318,18 +1304,6 @@ BB10_RESEARCH_API int bb10_research_browser_probe_has_reloadable_uri(void* handl
     BrowserProbe* b=handle;if(!b)return 0;const char* uri=webkit_web_view_get_uri(b->webview);
     return uri && *uri && g_strcmp0(uri,"about:blank")!=0;
 }
-BB10_RESEARCH_API unsigned bb10_research_browser_probe_tls_errors(void* handle)
-{return handle ? ((BrowserProbe*)handle)->tls_errors : 0;}
-BB10_RESEARCH_API void bb10_research_browser_probe_click(void* handle,double x,double y)
-{
-    BrowserProbe* b=handle;if(!b || !b->view)return;
-    wpe_view_focus_in(b->view);
-    guint32 now=(guint32)(g_get_monotonic_time()/1000);
-    WPEEvent* down=wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN,b->view,WPE_INPUT_SOURCE_MOUSE,now,0,WPE_BUTTON_PRIMARY,x,y,1);
-    WPEEvent* up=wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP,b->view,WPE_INPUT_SOURCE_MOUSE,now+1,WPE_MODIFIER_POINTER_BUTTON1,WPE_BUTTON_PRIMARY,x,y,0);
-    if(down){wpe_view_event(b->view,down);wpe_event_unref(down);}
-    if(up){wpe_view_event(b->view,up);wpe_event_unref(up);}
-}
 /* phase: 0 down, 1 move, 2 up, 3 cancel. The embedding host owns the
  * sequence ID and must keep it stable for the life of each contact. */
 BB10_RESEARCH_API int bb10_research_browser_probe_timed_touch(void* handle,unsigned phase,unsigned sequence,double x,double y,guint32 now)
@@ -1358,13 +1332,6 @@ BB10_RESEARCH_API unsigned bb10_research_browser_probe_drag_threshold(void* hand
     BrowserProbe* b=handle;
     return b&&b->display?wpe_settings_get_uint32(wpe_display_get_settings(b->display),
         WPE_SETTING_DRAG_THRESHOLD,NULL):8;
-}
-BB10_RESEARCH_API int bb10_research_browser_probe_key(void* handle,int down,unsigned keycode,unsigned keyval,unsigned modifiers)
-{
-    BrowserProbe* b=handle;if(!b || !b->view)return 0;
-    guint32 now=(guint32)(g_get_monotonic_time()/1000);
-    WPEEvent* event=wpe_event_keyboard_new(down ? WPE_EVENT_KEYBOARD_KEY_DOWN : WPE_EVENT_KEYBOARD_KEY_UP,b->view,WPE_INPUT_SOURCE_KEYBOARD,now,(WPEModifiers)modifiers,keycode,keyval);
-    if(!event)return 0;wpe_view_event(b->view,event);wpe_event_unref(event);return 1;
 }
 /* QNX exposes key symbols/keycaps, whereas WPE consumes XKB key values and
  * XKB hardware codes. These mappings cover ordinary QWERTY and navigation;
@@ -1558,15 +1525,6 @@ BB10_RESEARCH_API int bb10_research_browser_probe_iterate(void* handle)
                 gboolean alt=alt_key || !!(modifiers&(KEYMOD_ALT|KEYMOD_ALT_LOCK)) || b->screen_alt_key_down;
                 qnx_modifiers=(shift?KEYMOD_SHIFT:0u)|(ctrl?KEYMOD_CTRL:0u)|(alt?KEYMOD_ALT:0u);
                 unsigned wpe_modifiers=(ctrl?1u:0u)|(shift?2u:0u)|(alt?4u:0u);
-                /* The shell's latched Ctrl is applied here, not in the host
-                 * listener: on this device physical keys arrive through the
-                 * Screen queue (the Cascades listener sees nothing), so a
-                 * host-side bit would never reach these events. One key
-                 * spends the latch, and modifier keys do not spend it. */
-                if(b->ctrl_latch && pressed && !ctrl && !alt_key && !((unsigned)cap>=0xf0e1 && (unsigned)cap<=0xf0ea)){
-                    b->ctrl_latch=0;ctrl=TRUE;
-                    qnx_modifiers|=KEYMOD_CTRL;wpe_modifiers|=1u;
-                }
                 /* Alt+Return is the BB10 language-switch chord. A native field
                  * does not build a special event for it: it hands the physical
                  * key plus the Alt bit to the input service, which owns the
@@ -1608,19 +1566,6 @@ BB10_RESEARCH_API int bb10_research_browser_probe_set_keyboard_route(void* handl
     BrowserProbe* b=handle;if(!b || (enabled!=0 && enabled!=1))return 0;
     if(!enabled)memset(b->keypad_down,0,sizeof(b->keypad_down));
     b->screen_route=enabled;b->screen_alt_down=b->screen_alt_key_down=0;return 1;
-}
-/* Latch one Ctrl for the next physical key (the Q10 keyboard has no Ctrl key).
- * Returns the previous state so a caller can tell whether it changed. */
-BB10_RESEARCH_API int bb10_research_browser_probe_set_ctrl_latch(void* handle,int latched)
-{
-    BrowserProbe* b=handle;if(!b)return -1;
-    int previous=b->ctrl_latch;b->ctrl_latch=latched?1:0;return previous;
-}
-/* Remaining latch: 0 once a key spent it, 1 while still pending, -1 on error.
- * The host polls this to release the shell button. */
-BB10_RESEARCH_API int bb10_research_browser_probe_ctrl_latch(void* handle)
-{
-    BrowserProbe* b=handle;return b?b->ctrl_latch:-1;
 }
 BB10_RESEARCH_API int bb10_research_browser_probe_finished(void* handle)
 {return handle ? ((BrowserProbe*)handle)->finished : 0;}

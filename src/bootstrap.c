@@ -98,7 +98,6 @@ int main(void)
     if(wrote<0 || fclose(font))return 3;
     const char* trust_asset="assets/test-ca.pem";
     if(setenv("FONTCONFIG_FILE",config,1) ||
-       setenv("BB10_RESEARCH_EPHEMERAL","1",1) ||
        !set_path("HOME",sandbox,"data") || !set_path("XDG_CACHE_HOME",sandbox,"data") ||
        !set_path("XDG_DATA_HOME",sandbox,"data") || !set_path("WEBKIT_EXEC_PATH",native,"bin") ||
        !set_path("WEBKIT_INJECTED_BUNDLE_PATH",native,"lib") ||

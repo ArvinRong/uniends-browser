@@ -59,7 +59,6 @@ src/bb10-tab-list.h
 src/bb10-tls-backend.c
 src/bb10-tls-backend.h
 src/bb10-tls-trust-path.h
-src/bb10-wpe-bridge.c
 src/bb10-wpe-browser-probe.c
 src/bb10-wpe-clipboard.c
 src/bb10-wpe-clipboard.h
