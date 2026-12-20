@@ -22,13 +22,8 @@ int bb10_screen_presenter_present(BB10ScreenPresenter*, const uint8_t* bytes, si
 int bb10_screen_presenter_submit(BB10ScreenPresenter*, const uint8_t* bytes, size_t length, size_t stride);
 void bb10_screen_presenter_native_frame(BB10ScreenPresenter*,const char* window_name);
 int bb10_screen_presenter_wait(BB10ScreenPresenter*);
-screen_context_t bb10_screen_presenter_context(BB10ScreenPresenter*);
 screen_window_t bb10_screen_presenter_window(BB10ScreenPresenter*);
-/* Isolated diagnostic: drain at most one key from this owned context. */
-int bb10_screen_presenter_poll_key(BB10ScreenPresenter*,BB10ScreenKey*);
 int bb10_screen_presenter_poll_input(BB10ScreenPresenter*,BB10ScreenKey*,BB10ScreenTouch*);
-int bb10_screen_presenter_matches_hidden(BB10ScreenPresenter*,const char* group,const char* window_id);
-int bb10_screen_presenter_matches_size(BB10ScreenPresenter*,int width,int height);
 /* Copies a w*h premultiplied ARGB8888 rectangle at (x,y) of this window's
  * front buffer into dst (dst_stride bytes per row). Only this owned window is
  * read, never the display, and nothing leaves the process. Pixels outside the

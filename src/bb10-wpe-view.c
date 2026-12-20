@@ -273,17 +273,6 @@ int bb10_wpe_view_set_native_visible(WPEView* base,int visible)
     if(view->presenter && bb10_screen_presenter_set_visible(view->presenter,visible))return 0;
     view->native_visible=!!visible;return 1;
 }
-int bb10_wpe_view_native_matches(WPEView* base,const char* group,const char* id)
-{
-    if(!base || !group || !id || !G_TYPE_CHECK_INSTANCE_TYPE(base,bb10_wpe_view_get_type()))return 0;
-    BB10WPEView* view=(BB10WPEView*)base;
-    return bb10_screen_presenter_matches_hidden(view->presenter,group,id);
-}
-int bb10_wpe_view_native_matches_size(WPEView* base,int width,int height)
-{
-    if(!base || !G_TYPE_CHECK_INSTANCE_TYPE(base,bb10_wpe_view_get_type()))return 0;
-    return bb10_screen_presenter_matches_size(((BB10WPEView*)base)->presenter,width,height);
-}
 int bb10_wpe_view_frame_region(WPEView* base,int x,int y,int w,int h,
                                unsigned char* dst,int dst_stride,int* view_width,int* view_height)
 {
@@ -292,22 +281,12 @@ int bb10_wpe_view_frame_region(WPEView* base,int x,int y,int w,int h,
     if(view->shutting_down)return 0;
     return bb10_screen_presenter_read_region(view->presenter,x,y,w,h,dst,dst_stride,view_width,view_height);
 }
-int bb10_wpe_view_poll_screen_key(WPEView* base,int* flags,int* cap,int* symbol,int* modifiers,int* focused)
-{
-    return bb10_wpe_view_poll_screen_input(base,flags,cap,symbol,modifiers,focused,NULL);
-}
 int bb10_wpe_view_poll_screen_input(WPEView* base,int* flags,int* cap,int* symbol,int* modifiers,int* focused,BB10ScreenTouch* touch)
 {
     if(!base || !flags || !cap || !symbol || !modifiers || !focused || !G_TYPE_CHECK_INSTANCE_TYPE(base,bb10_wpe_view_get_type())){errno=EINVAL;return -1;}
     BB10WPEView* view=(BB10WPEView*)base;if(view->shutting_down || !view->presenter)return 0;
     BB10ScreenKey key;
-#ifdef __QNXNTO__
-    int result=touch?bb10_screen_presenter_poll_input(view->presenter,&key,touch):
-        bb10_screen_presenter_poll_key(view->presenter,&key);
-#else
-    (void)touch;
-    int result=bb10_screen_presenter_poll_key(view->presenter,&key);
-#endif
+    int result=bb10_screen_presenter_poll_input(view->presenter,&key,touch);
     if(result==1){*flags=key.flags;*cap=key.cap;*symbol=key.symbol;*modifiers=key.modifiers;*focused=key.focused;}
     return result;
 }

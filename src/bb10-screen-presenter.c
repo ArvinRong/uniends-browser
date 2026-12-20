@@ -115,7 +115,7 @@ static int present(BB10ScreenPresenter* p, const uint8_t* bytes, size_t length, 
     for(int y=0;y<p->height;y++) memcpy(target+(size_t)y*target_stride,bytes+(size_t)y*stride,row);
 
     int rect[4]={0,0,p->width,p->height};
-    /* Research-only comparison: async posting does not establish that WPE's
+    /* Asynchronous posting does not establish that WPE's
      * rendered notification coincides with actual display presentation. */
     int result=screen_post_window(p->window,buffers[0],1,rect,flags);
 
@@ -127,7 +127,6 @@ int bb10_screen_presenter_submit(BB10ScreenPresenter* p,const uint8_t* bytes,siz
 { return present(p,bytes,length,stride,0); }
 int bb10_screen_presenter_wait(BB10ScreenPresenter* p)
 { return screen_flush_context(p->context,SCREEN_WAIT_IDLE); }
-screen_context_t bb10_screen_presenter_context(BB10ScreenPresenter* p) { return p ? p->context : 0; }
 screen_window_t bb10_screen_presenter_window(BB10ScreenPresenter* p) { return p ? p->window : 0; }
 /* The group's CREATE event gives the parent its own local window handle.
  * Destroying that handle releases local state only. screen_ref_window()
@@ -203,11 +202,6 @@ void bb10_screen_presenter_native_frame(BB10ScreenPresenter* p,const char* name)
         select_gpu_child(p, NULL);
 }
 
-int bb10_screen_presenter_poll_key(BB10ScreenPresenter* p,BB10ScreenKey* key)
-{
-    return bb10_screen_presenter_poll_input(p,key,NULL);
-}
-
 int bb10_screen_presenter_poll_input(BB10ScreenPresenter* p,BB10ScreenKey* key,BB10ScreenTouch* touch)
 {
     if(!p || !key){errno=EINVAL;return -1;}
@@ -246,23 +240,6 @@ int bb10_screen_presenter_poll_input(BB10ScreenPresenter* p,BB10ScreenKey* key,B
         result=1;break;
     }
     return result;
-}
-int bb10_screen_presenter_matches_hidden(BB10ScreenPresenter* p,const char* group,const char* id)
-{
-    if(!p || !group || !id)return 0;
-    char actual_group[256]={0},actual_id[256]={0};int visible=-1,zorder=0;
-    return !screen_get_window_property_cv(p->window,SCREEN_PROPERTY_GROUP,sizeof(actual_group),actual_group)
-        && !screen_get_window_property_cv(p->window,SCREEN_PROPERTY_ID_STRING,sizeof(actual_id),actual_id)
-        && !screen_get_window_property_iv(p->window,SCREEN_PROPERTY_VISIBLE,&visible)
-        && !screen_get_window_property_iv(p->window,SCREEN_PROPERTY_ZORDER,&zorder)
-        && !strcmp(group,actual_group) && !strcmp(id,actual_id) && !visible && zorder==-5;
-}
-int bb10_screen_presenter_matches_size(BB10ScreenPresenter* p,int width,int height)
-{
-    if(!p || p->width!=width || p->height!=height)return 0;
-    int size[2]={0,0};
-    return !screen_get_window_property_iv(p->window,SCREEN_PROPERTY_SOURCE_SIZE,size)
-        && size[0]==width && size[1]==height;
 }
 /* Same front buffer, a rectangle of it: the selection magnifier needs the
  * pixels that are on screen right now, and asking WebKit for a snapshot would

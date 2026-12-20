@@ -1,6 +1,6 @@
 # Building Uniends Browser 0.14.22.206
 
-Run commands from the checkout root. Use a short checkout path without spaces for the legacy QNX tools. Keep each checkout's generated files in its own `out/` directory. Use the same checkout from Windows and WSL.
+Run commands from the checkout root. Use a short checkout path without spaces for the legacy QNX tools. Keep each checkout's generated files in its own `out/` directory. Use matching commits on Windows and Linux. The final packaging section describes how to transfer the outputs.
 
 ## Choose a build
 

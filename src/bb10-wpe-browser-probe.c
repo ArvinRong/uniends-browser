@@ -1527,12 +1527,7 @@ BB10_RESEARCH_API int bb10_research_browser_probe_iterate(void* handle)
                 unsigned wpe_modifiers=(ctrl?1u:0u)|(shift?2u:0u)|(alt?4u:0u);
                 /* Alt+Return is the BB10 language-switch chord. A native field
                  * does not build a special event for it: it hands the physical
-                 * key plus the Alt bit to the input service, which owns the
-                 * chord. The earlier synthesized press/release pair was gated
-                 * behind a fixture switch that the browser never sets, so its
-                 * press fell through to the replay and submitted the form
-                 * while the release was swallowed. Route every key -- Alt and
-                 * Return included -- through the native physical path. */
+                 * key plus the Alt bit to the input service, which owns the chord. */
                 routed=deliver_keypad_digit(b,pressed,(unsigned)cap,(unsigned)symbol,wpe_modifiers,!!(modifiers&(KEYMOD_ALT_LOCK|KEYMOD_NUM_LOCK)));
                 if(!routed && context)routed=bb10_wpe_ime_physical_key(context,pressed,(unsigned)cap,(unsigned)symbol,qnx_modifiers,wpe_modifiers);
                 /* Alt+Return is reserved by BB10 for the input-method switch.

@@ -50,8 +50,11 @@ int main(void)
        setenv("BB10_RESEARCH_BROWSER_SHELL","1",1) ||
        setenv("BB10_RESEARCH_IME","1",1) ||
        /* Required by the stock .206 engine when running the shell-only build. */
+#ifdef BB10_REFERENCE_ENGINE
+       /* Only the archived .206 runtime switches these paths at startup. */
        setenv("BB10_RESEARCH_SYSTEM_IME","1",1) ||
        setenv("BB10_RESEARCH_SNAPSHOT_EDITOR_PROBE","1",1) ||
+#endif
        setenv("BB10_RESEARCH_IMF_PHYSICAL_KEYS","1",1))return 4;
     if(mkdir(cache,0700) && access(cache,F_OK))return 3;
     FILE* font=fopen(config,"w");if(!font)return 3;

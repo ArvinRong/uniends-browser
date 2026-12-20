@@ -2,7 +2,7 @@
 #define BB10_IME_KEY_LEDGER_H
 #include <glib.h>
 
-/* Research-only per-focus ledger. Call on the owning GLib context. A returned
+/* Per-focus key ledger. Call on the owning GLib context. A returned
  * native key is replayed at most once and only for its original transaction.
  * A bounded recent window retires older unresolved transactions without ever
  * replaying them; an exceptionally late unconsumed event can therefore be lost. */
