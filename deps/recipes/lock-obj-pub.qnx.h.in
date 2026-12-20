@@ -1,0 +1,21 @@
+## lock-obj-pub.arm-blackberry-qnx.h
+## QNX pthread initializer from the cross compiler
+## To be included by mkheader into gpg-error.h
+
+typedef struct
+{
+  long _vers;
+  union {
+    volatile char _priv[@SIZE@];
+    long _x_align;
+    long *_xp_align;
+  } u;
+} gpgrt_lock_t;
+
+#define GPGRT_LOCK_INITIALIZER {1,{{@BYTES@}}}
+##
+## Local Variables:
+## mode: c
+## buffer-read-only: t
+## End:
+##

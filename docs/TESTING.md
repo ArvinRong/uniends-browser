@@ -8,7 +8,7 @@ Use a C compiler with ASan and UBSan, pkg-config, GLib development headers and S
 bash tests/run.sh
 ```
 
-The runner builds 11 test programs in a temporary directory. They cover address parsing, tabs, dialogs, clipboard conversion, Unicode offsets, IME key ownership and composition, shell actions, SQLite storage and library models. Tests use temporary databases.
+The runner builds 11 test programs in a temporary directory. They cover address parsing, tabs, dialogs, clipboard conversion, Unicode offsets, IME key ownership, cross-thread input delivery, focus retirement and deletion acknowledgement, shell actions, SQLite storage and library models. Tests use temporary databases.
 
 ## Device fixtures
 
@@ -34,3 +34,10 @@ Open each path relative to the test server. Serve Wasm files as `application/was
 3. Open populated bookmarks and history, select entries and return. Use disposable test entries. Check normal and private session isolation, downloads and explicit cross-app copy/paste.
 4. Open the mobile Baidu home page and scroll while the feed is initializing. Ensure the visible item stays nearby after load and the manual return-to-top action works. Compare with a normal page containing a delayed image of known size.
 5. On a failed check record the observed behavior and a minimal reproduction. Keep personal browsing data and device logs outside the repository.
+
+
+## Engine and package consistency
+
+From the checkout root run `python3 tests/check-engine.py out/runtime` on Linux. The test reads the ARM ELF headers, dynamic dependencies, runtime search paths and the symbols the host resolves from its engine. It does not execute ARM code.
+
+To exercise the build guards, use a disposable checkout. After a source build, move `out/engine.sha256` outside the checkout and run `./scripts/build.ps1 -RebuiltEngine -RebuiltDependencies`. It must stop before packaging. Restore the manifest, build again and run the BAR test in [BUILD.md](BUILD.md). A local rebuild can have different binary hashes even when both builds pass.

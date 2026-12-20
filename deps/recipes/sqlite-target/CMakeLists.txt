@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(BB10SQLite LANGUAGES C)
+add_library(sqlite3 STATIC $ENV{BB10_DEPS}/build/sqlite-hostgen/sqlite3.c)
+target_include_directories(sqlite3 PRIVATE $ENV{BB10_DEPS}/build/sqlite-hostgen)
+target_compile_definitions(sqlite3 PRIVATE SQLITE_THREADSAFE=1 SQLITE_ENABLE_FTS5=1 SQLITE_OMIT_LOAD_EXTENSION=1)
+set_target_properties(sqlite3 PROPERTIES POSITION_INDEPENDENT_CODE ON)

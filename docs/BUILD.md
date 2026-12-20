@@ -2,6 +2,10 @@
 
 Run commands from the checkout root. Use a short checkout path without spaces for the legacy QNX tools. Keep each checkout's generated files in its own `out/` directory. Use the same checkout from Windows and WSL.
 
+## Choose a build
+
+For a source build start with [the toolchain and sysroot guide](DEPENDENCIES.md), then follow the engine build below. The quick build is only for testing the shell against the original .206 runtime. It cannot validate engine changes.
+
 ## Inputs
 
 - Windows PowerShell or PowerShell 7 with BB10 Native SDK 10.3.1.995, the matching Windows host tools and a compatible Java runtime. Set `QNX_HOST`, `QNX_TARGET`, `QNX_CONFIGURATION` and `JAVA_HOME` via the SDK environment.
@@ -37,7 +41,7 @@ The custom QNX prefix supplies ARM GCC 9.3.0, QNX headers, binutils and the targ
 - `c-overlay/` and `build/runtime-probe/libbb10-aeabi.a`
 - `build/glib-networking-qnx/tls/`, `build/gnutls-p11-research/`, `sysroot-p11-research/` and `build/p11-kit-qnx-research/`
 
-Recreating these dependencies from upstream sources is a separate task. A stock NDK alone cannot replace this environment.
+[Build these prerequisites](DEPENDENCIES.md) once per SDK and source set. Run from the checkout used for building the dependencies.
 
 ```bash
 export BB10_DEPS=/opt/bb10/deps
@@ -57,4 +61,15 @@ To supply the remaining trust libraries and CA bundle, use either `./scripts/imp
 BB10_CA_BUNDLE=/opt/bb10/cacert-2026-10-20.pem bash scripts/prepare-host.sh
 ```
 
-Finally run `./scripts/build.ps1 -RebuiltEngine` in PowerShell and repeat the BAR check. This mode permits changed engine binaries and still checks the trust assets. A full runtime import replaces local engine outputs. Use separate output directories or finish one build at a time.
+For a complete rebuild, run these commands in the Windows SDK shell after both Linux scripts have finished.
+
+```powershell
+./scripts/build.ps1 -RebuiltEngine -RebuiltDependencies
+py -3 tests/check-bar.py out/Uniends-Browser-0.14.22.206.bar
+```
+
+If Linux and Windows use different clean checkouts, match their commits. Copy only `out/host-deps/`, `out/runtime/`, `out/engine.sha256` and `out/trust.sha256` from Linux to the Windows checkout. Do not import a reference BAR over these outputs.
+
+The Linux build checks ARM architecture, runtime dependencies and host symbol availability before writing the local engine manifest. The preparation script normalizes archive timestamps, verifies the public roots and records the two locally built trust libraries. The manifests catch mismatched or stale inputs. They are local build records, not proof of provenance. Keep them with their corresponding outputs.
+
+Use `-RebuiltEngine` alone with the original support libraries. Without these switches, the packager requires the archived runtime hashes. All modes pin the CA bundle, SQLite header and host archives. The BAR is for a compatible development device. Packaging does not sign a distribution release or verify browser behavior on a phone.
