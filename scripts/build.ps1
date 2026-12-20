@@ -89,8 +89,10 @@ try {
     Invoke-BrowserTool 'qcc.exe' ($flags + $includes + $cpp + $objects + $libs)
     $symbols = & "$bin/ntoarm-nm.exe" -C --defined-only $hostFile
     if ($LASTEXITCODE -ne 0 -or !($symbols -match '\btypeinfo for LibraryItems::Item$')) { throw 'Missing list item RTTI' }
-    Invoke-BrowserTool 'qcc.exe' @($cCompiler,'-lang-c','-Wc,-std=c99','-D_QNX_SOURCE','-Wall','-Wextra','-Werror',
+    $bootstrapFlags = @($cCompiler,'-lang-c','-Wc,-std=c99','-D_QNX_SOURCE','-Wall','-Wextra','-Werror',
         "$src/bootstrap.c",'-o',"$stage/bootstrap")
+    if (!$RebuiltEngine) { $bootstrapFlags += '-DBB10_REFERENCE_ENGINE' }
+    Invoke-BrowserTool 'qcc.exe' $bootstrapFlags
     Set-Location -LiteralPath $stage
     Invoke-BrowserTool 'blackberry-nativepackager.bat' @('-package',$bar,'bar-descriptor.xml')
 } finally {
