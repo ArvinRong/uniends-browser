@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$RebuiltEngine)
+param([switch]$RebuiltEngine, [switch]$RebuiltDependencies)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $src = 'src'
@@ -21,11 +21,28 @@ try {
     }
     $archives = @{
         'sqlite3.h' = 'e4c7cbe26831b3d5f5d175a31efe50a919c2f38ce87ec85094d2ff1e729c29c8'
-        'libsqlite3-qnx.a' = '980959df28ee3747cc8008d6d41e84b6902df32ad3ccc8544dba054907463c3e'
-        'libbb10-aeabi.a' = '257711ba1cc5d703978c2ade15ece5ed7bc102bf6f0475b63c44209ca60f99be'
+        'libsqlite3-qnx.a' = '980959df28ee3747cc8008d6d41e84b6902df32ad3ccc8544dba054907463c3e','c4775e265facd9aaccb0dd10a1f315732e26acdb59751b7d322eca41d0c73021'
+        'libbb10-aeabi.a' = '257711ba1cc5d703978c2ade15ece5ed7bc102bf6f0475b63c44209ca60f99be','8d2c3ea86518ad4a0dca54b2579b21ebf08e468b31d09bcd3ea2af5c20f68320'
     }
     foreach ($name in $archives.Keys) {
-        if ((Get-FileHash -LiteralPath "$deps/$name").Hash -ne $archives[$name]) { throw "Unexpected $name" }
+        if ((Get-FileHash -LiteralPath "$deps/$name").Hash -notin $archives[$name]) { throw "Unexpected $name" }
+    }
+    function Read-BuildHashes([string]$Path, [string[]]$Names) {
+        $result = @{}
+        foreach ($entry in Get-Content -LiteralPath $Path) {
+            if ($entry -notmatch '^([0-9a-f]{64})  ([a-zA-Z0-9._-]+)$' -or $Matches[2] -notin $Names -or $result.ContainsKey($Matches[2])) {
+                throw "Invalid build manifest $Path"
+            }
+            $result[$Matches[2]] = $Matches[1]
+        }
+        if ($result.Count -ne $Names.Count) { throw "Incomplete build manifest $Path" }
+        return $result
+    }
+    if ($RebuiltEngine) {
+        $engine = Read-BuildHashes "$out/engine.sha256" @('libWPEWebKit-2.0.so.1','libWPEInjectedBundle.so','WPEWebProcess','WPENetworkProcess')
+    }
+    if ($RebuiltDependencies) {
+        $trust = Read-BuildHashes "$out/trust.sha256" @('libp11-kit.so.0','p11-kit-trust-qnx.so')
     }
     [xml]$descriptor = Get-Content -Raw -LiteralPath "$repo/packaging/bar-descriptor.xml"
     $version = "$($descriptor.qnx.versionNumber).$($descriptor.qnx.buildId)"
@@ -34,8 +51,9 @@ try {
         $hash, $entry = $line -split '  ', 2
         $name = Split-Path $entry -Leaf
         $file = "$out/runtime/$name"
-        $support = $name -in 'libp11-kit.so.0','p11-kit-trust-qnx.so','test-ca.pem'
-        if (($support -or !$RebuiltEngine) -and (Get-FileHash -LiteralPath $file).Hash -ne $hash) {
+        if ($RebuiltEngine -and $engine.ContainsKey($name)) { $hash = $engine[$name] }
+        if ($RebuiltDependencies -and $trust.ContainsKey($name)) { $hash = $trust[$name] }
+        if ((Get-FileHash -LiteralPath $file).Hash -ne $hash) {
             throw "Unexpected runtime $name. See docs/BUILD.md."
         }
         Copy-Item -LiteralPath $file -Destination $stage -Force
@@ -71,8 +89,7 @@ try {
     Invoke-BrowserTool 'qcc.exe' ($flags + $includes + $cpp + $objects + $libs)
     $symbols = & "$bin/ntoarm-nm.exe" -C --defined-only $hostFile
     if ($LASTEXITCODE -ne 0 -or !($symbols -match '\btypeinfo for LibraryItems::Item$')) { throw 'Missing list item RTTI' }
-    Invoke-BrowserTool 'qcc.exe' @($cCompiler,'-lang-c','-Wc,-std=c99','-D_QNX_SOURCE','-DBB10_INTERACTIVE_PREVIEW=1',
-        '-DBB10_INTERACTIVE_BROWSER_SHELL=1','-DBB10_INTERACTIVE_SYSTEM_IME=1','-Wall','-Wextra','-Werror',
+    Invoke-BrowserTool 'qcc.exe' @($cCompiler,'-lang-c','-Wc,-std=c99','-D_QNX_SOURCE','-Wall','-Wextra','-Werror',
         "$src/bootstrap.c",'-o',"$stage/bootstrap")
     Set-Location -LiteralPath $stage
     Invoke-BrowserTool 'blackberry-nativepackager.bat' @('-package',$bar,'bar-descriptor.xml')

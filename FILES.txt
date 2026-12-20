@@ -18,6 +18,7 @@ scripts/build.ps1
 scripts/cmake-args.sh
 scripts/import-runtime.ps1
 scripts/prepare-host.sh
+scripts/qnx-env.sh
 src/bb10-address-input.c
 src/bb10-address-input.h
 src/bb10-clipboard.c
@@ -97,6 +98,7 @@ src/browser-shell/translations/bb10browser_zh_CN.ts
 src/modern-cascades-host.cpp
 tests/address-input-host-test.c
 tests/check-bar.py
+tests/check-engine.py
 tests/clipboard-host-test.c
 tests/ime-key-ledger-host-test.c
 tests/ime-offsets-host-test.c

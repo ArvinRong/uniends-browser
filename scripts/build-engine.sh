@@ -5,15 +5,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 task="$repo/src"
 root=${BB10_DEPS:?Set BB10_DEPS to the QNX dependency tree}
 work=${BB10_WORK:?Set BB10_WORK to a dedicated Linux build directory}
-export QNX_TARGET=${BB10_TOOLCHAIN:?Set BB10_TOOLCHAIN to the qnx800 prefix}
-export QNX_HOST="$QNX_TARGET/x86_64-linux"
-export QNX_ARCH=armle-v7 QNX_ABI=arm-blackberry-qnx8eabi
-export QNX_INC="$QNX_TARGET/include" QNX_BIN="$QNX_TARGET/bin"
-export QNX_PREBUILT="$QNX_TARGET/$QNX_ABI"
-export QNX_PREBUILT_BIN="$QNX_HOST/$QNX_ABI/bin"
-export QNX_PREBUILT_LIBEXEC="$QNX_HOST/$QNX_ABI/lib"
-export QNX_PREBUILT_GCCLIB="$QNX_PREBUILT_LIBEXEC/gcc/$QNX_ABI/9.3.0"
-export PATH="$QNX_BIN:$QNX_PREBUILT_BIN:$PATH"
+source "$repo/scripts/qnx-env.sh"
 export PKG_CONFIG_LIBDIR="$root/sysroot/lib/pkgconfig"
 src="$work/wpewebkit-2.54.2"
 build="$work/build"
@@ -51,3 +43,5 @@ mkdir -p "$out"
 for binary in lib/libWPEWebKit-2.0.so.1 lib/libWPEInjectedBundle.so bin/WPEWebProcess bin/WPENetworkProcess; do
     "$QNX_TARGET/bin/arm-blackberry-qnx8eabi-strip" --strip-unneeded -o "$out/${binary##*/}" "$build/$binary"
 done
+python3 "$repo/tests/check-engine.py" "$out"
+(cd "$out"; sha256sum libWPEWebKit-2.0.so.1 libWPEInjectedBundle.so WPEWebProcess WPENetworkProcess > ../engine.sha256)
