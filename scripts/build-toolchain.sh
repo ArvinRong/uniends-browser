@@ -53,6 +53,7 @@ fi
 cd "$base/builder"
 bash build.sh all build
 bash build.sh all install
+python3 "$repo/deps/adjust-headers.py" sdk "$QNX_INC"
 "$QNX_BIN/$QNX_ABI-gcc" -dumpversion
 test -f "$QNX_PREBUILT_GCCLIB/../4.8.3/libatomic.a"
 test -f "$QNX_PREBUILT/usr/lib/libscreen.so"

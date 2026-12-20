@@ -59,6 +59,7 @@ build_platform() {
         step "$name" ninja -C "$root/build/$name-qnx" -j"$JOBS" "${targets[@]}"
         step "$name-install" meson install -C "$root/build/$name-qnx" --no-rebuild --tags devel
     done
+    step glib-headers python3 "$repo/deps/adjust-headers.py" glib "$root/sysroot/include"
     step host-tasn1 host_tasn1
     step p11-config bash "$task/configure-p11-kit-research.sh"
     step p11 ninja -C "$root/build/p11-kit-qnx-research" -j"$JOBS" p11-kit/libp11-kit.so.0.3.1 trust/p11-kit-trust.so

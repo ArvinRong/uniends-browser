@@ -47,6 +47,8 @@ bash scripts/build-toolchain.sh
 
 The parent of `qnx800` must be empty on first use. The script builds its own Autoconf 2.69, stages QNX headers, ARM start files and libraries under that parent, applies the QNX patches there, then builds Linux-hosted GNU tools. The prefix name follows the builder ABI. Do not substitute a modern QNX SDP of the same name.
 
+After installation, [adjust-headers.py](../deps/adjust-headers.py) checks and adjusts six headers in the private toolchain copy for Clang and libc++. A separate step preserves C++ printf names when GLib includes libintl. The script checks input and result hashes, leaving the Windows SDK untouched. A rejected input usually indicates an SDK revision or builder patch mismatch. Keep the pinned inputs together and start a new compiler prefix if they change.
+
 The target uses ARMv7 little endian, Thumb, softfp and emulated TLS. [qnx-env.sh](../scripts/qnx-env.sh) sets the search paths. [qnx-compiler.py](../deps/recipes/qnx-compiler.py) invokes Linux Clang 18 for compilation and the QNX GNU driver for final linking. The libc++ overlay in the next step changes the C header namespace behavior only for those builds. It never patches the installed SDK.
 
 ## 2. Pinned source cache

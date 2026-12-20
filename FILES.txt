@@ -6,6 +6,7 @@ cmake/qnx-jsc-toolchain.cmake
 cmake/qnx-modern-link-rules.cmake
 cmake/qnx-modern-toolchain.cmake
 cmake/qnx-wpe-toolchain.cmake
+deps/adjust-headers.py
 deps/builder.sha256
 deps/fetch.py
 deps/gnu.sha256
