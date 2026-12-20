@@ -71,6 +71,7 @@ The optional downloader uses the Ubuntu package pool. Retired revisions may requ
 
 ```bash
 bash scripts/build-deps.sh
+bash tests/check-sysroot.sh
 SQLITE_INCLUDE="$BB10_DEPS/sysroot/include" bash tests/run.sh
 bash scripts/prepare-host.sh
 ```

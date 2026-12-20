@@ -10,6 +10,10 @@ bash tests/run.sh
 
 The runner builds 11 test programs in a temporary directory. They cover address parsing, tabs, dialogs, clipboard conversion, Unicode offsets, IME key ownership, cross-thread input delivery, focus retirement and deletion acknowledgement, shell actions, SQLite storage and library models. Tests use temporary databases.
 
+## Cross compiler and target headers
+
+With the [source build environment](DEPENDENCIES.md) set, run `bash tests/check-sysroot.sh` after the dependency build. It links small C and C++ programs, checks the ARM loader, exercises libc++ with the QNX and GLib headers and verifies the selected TLS provider configuration. The C++ runtime was built with exceptions disabled, so use `-fno-exceptions` in standalone samples. Inspect the first failing compiler or linker invocation before starting WebKit.
+
 ## Device fixtures
 
 Use Clang 18 with wasm-ld and a local HTTP server reachable by the test phone. Bind the server to the test interface and stop it after testing.

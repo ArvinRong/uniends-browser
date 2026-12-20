@@ -162,6 +162,7 @@ src/modern-cascades-host.cpp
 tests/address-input-host-test.c
 tests/check-bar.py
 tests/check-engine.py
+tests/check-sysroot.sh
 tests/clipboard-host-test.c
 tests/ime-key-ledger-host-test.c
 tests/ime-offsets-host-test.c
