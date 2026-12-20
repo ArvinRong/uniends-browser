@@ -41,7 +41,6 @@ void BB10BrowserTranslations::load()
             delete translator;
         }
     }
-    printf("I18N system=%s language=%s\n",system.toLatin1().constData(),m_language.toLatin1().constData());
 }
 
 void BB10BrowserTranslations::systemLanguageChanged()

@@ -29,7 +29,6 @@ int bb10_screen_presenter_poll_key(BB10ScreenPresenter*,BB10ScreenKey*);
 int bb10_screen_presenter_poll_input(BB10ScreenPresenter*,BB10ScreenKey*,BB10ScreenTouch*);
 int bb10_screen_presenter_matches_hidden(BB10ScreenPresenter*,const char* group,const char* window_id);
 int bb10_screen_presenter_matches_size(BB10ScreenPresenter*,int width,int height);
-int bb10_screen_presenter_sample(BB10ScreenPresenter*,unsigned char pixel[4],int* visible);
 /* Copies a w*h premultiplied ARGB8888 rectangle at (x,y) of this window's
  * front buffer into dst (dst_stride bytes per row). Only this owned window is
  * read, never the display, and nothing leaves the process. Pixels outside the

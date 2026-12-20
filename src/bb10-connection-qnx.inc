@@ -9,7 +9,6 @@ struct BB10IPCWake {
 
 static GMutex bb10IPCWakeMutex;
 static BB10IPCWake bb10FrameWake;
-static BB10IPCWake bb10TouchReplyWake;
 static std::atomic<bool> bb10OrderedInlineIPC { false };
 
 extern "C" __attribute__((visibility("default"))) void bb10_research_set_ordered_inline_ipc(int enabled)
@@ -29,10 +28,6 @@ extern "C" __attribute__((visibility("default"))) void bb10_research_set_frame_w
     bb10SetIPCWake(bb10FrameWake, callback, data);
 }
 
-extern "C" __attribute__((visibility("default"))) void bb10_research_set_touch_reply_wake(void (*callback)(void*), void* data)
-{
-    bb10SetIPCWake(bb10TouchReplyWake, callback, data);
-}
 
 void Connection::platformInitialize(Identifier&& identifier)
 {
@@ -127,8 +122,7 @@ gboolean Connection::bb10BootstrapReady()
         connectionDidClose();
         return G_SOURCE_REMOVE;
     }
-    if (g_getenv("BB10_RESEARCH_SCROLL_TRACE"))
-        bb10_ipc_transport_set_trace_clock(m_bb10Transport, []() -> int64_t { return g_get_monotonic_time(); });
+
     m_bb10TransportSource = adoptGRef(bb10_ipc_glib_source_new(m_bb10Transport));
     if (!m_bb10TransportSource) {
         connectionDidClose();
@@ -169,32 +163,9 @@ gboolean Connection::bb10TransportReady()
         for (unsigned i = 0; i < count; ++i)
             m_fileDescriptors.append(UnixFileDescriptor { descriptors[i], UnixFileDescriptor::Adopt });
         if (auto decoder = createMessageDecoder()) {
-            if (decoder->messageName() == MessageName::EventDispatcher_TouchEventReply) {
-                auto readTime = bb10_ipc_transport_last_read_us(m_bb10Transport);
-                if (readTime)
-                    g_printerr("SCROLL_TRACE stage=reply_read us=%" G_GINT64_FORMAT " reply=%" G_GUINT64_FORMAT "\n", static_cast<gint64>(readTime), static_cast<guint64>(decoder->destinationID()));
-            }
-            if (decoder->messageName() == MessageName::AcceleratedBackingStore_Frame) {
-                if (auto readTime = bb10_ipc_transport_last_read_us(m_bb10Transport))
-                    g_printerr("SCROLL_TRACE stage=frame_read us=%" G_GINT64_FORMAT " surface=%" G_GUINT64_FORMAT " decoded_us=%" G_GINT64_FORMAT " fds=%u\n",
-                        static_cast<gint64>(readTime), static_cast<guint64>(decoder->destinationID()), g_get_monotonic_time(), count);
-            }
-            if (decoder->messageName() == MessageName::EventDispatcher_TouchEvent) {
-                if (auto readTime = bb10_ipc_transport_last_read_us(m_bb10Transport))
-                    g_printerr("SCROLL_TRACE stage=touch_read us=%" G_GINT64_FORMAT " pid=%d destination=%" G_GUINT64_FORMAT "\n",
-                        static_cast<gint64>(readTime), getpid(), static_cast<guint64>(decoder->destinationID()));
-            }
-            if (decoder->messageName() == MessageName::AcceleratedSurface_FrameDone) {
-                if (auto readTime = bb10_ipc_transport_last_read_us(m_bb10Transport))
-                    g_printerr("SCROLL_TRACE stage=frame_ack_read us=%" G_GINT64_FORMAT " surface=%" G_GUINT64_FORMAT " pid=%d\n",
-                        static_cast<gint64>(readTime), static_cast<guint64>(decoder->destinationID()), getpid());
-            }
-            static std::atomic<unsigned> traceCount { 0 };
-            if (g_getenv("BB10_RESEARCH_IPC_TRACE") && traceCount.fetch_add(1, std::memory_order_relaxed) < 40)
-                g_printerr("BB10 IPC decoded pid=%d message=%u bytes=%u fds=%u\n", getpid(), static_cast<unsigned>(decoder->messageName()), size, count);
+
             const auto message = decoder->messageName();
-            const auto* wake = message == MessageName::EventDispatcher_TouchEventReply ? &bb10TouchReplyWake
-                : message == MessageName::AcceleratedBackingStore_Frame ? &bb10FrameWake : nullptr;
+            const auto* wake = message == MessageName::AcceleratedBackingStore_Frame ? &bb10FrameWake : nullptr;
             processIncomingMessage(makeUniqueRefFromNonNullUniquePtr(WTF::move(decoder)));
             if (wake) {
                 g_mutex_lock(&bb10IPCWakeMutex);
@@ -219,36 +190,7 @@ bool Connection::platformCanSendOutgoingMessages() const
 
 bool Connection::sendOutgoingMessage(UniqueRef<Encoder>&& encoder)
 {
-    static const bool traceTouchReplies = g_getenv("BB10_RESEARCH_SCROLL_TRACE");
-    if (traceTouchReplies && encoder->messageName() == MessageName::EventDispatcher_TouchEventReply) {
-        bb10_ipc_transport_trace_write(m_bb10Transport, encoder->destinationID(), [](uint64_t id, int64_t time) {
-            g_printerr("SCROLL_TRACE stage=reply_written us=%" G_GINT64_FORMAT " reply=%" G_GUINT64_FORMAT "\n", static_cast<gint64>(time), static_cast<guint64>(id));
-        });
-    }
-    if (traceTouchReplies && encoder->messageName() == MessageName::AcceleratedBackingStore_Frame) {
-        g_printerr("SCROLL_TRACE stage=frame_dequeue us=%" G_GINT64_FORMAT " surface=%" G_GUINT64_FORMAT " pid=%d\n",
-            g_get_monotonic_time(), static_cast<guint64>(encoder->destinationID()), getpid());
-        bb10_ipc_transport_trace_write(m_bb10Transport, encoder->destinationID(), [](uint64_t surface, int64_t time) {
-            g_printerr("SCROLL_TRACE stage=frame_written us=%" G_GINT64_FORMAT " surface=%" G_GUINT64_FORMAT " pid=%d\n",
-                static_cast<gint64>(time), static_cast<guint64>(surface), getpid());
-        });
-    }
-    if (traceTouchReplies && encoder->messageName() == MessageName::EventDispatcher_TouchEvent) {
-        g_printerr("SCROLL_TRACE stage=touch_dequeue us=%" G_GINT64_FORMAT " pid=%d destination=%" G_GUINT64_FORMAT "\n",
-            g_get_monotonic_time(), getpid(), static_cast<guint64>(encoder->destinationID()));
-        bb10_ipc_transport_trace_write(m_bb10Transport, encoder->destinationID(), [](uint64_t destination, int64_t time) {
-            g_printerr("SCROLL_TRACE stage=touch_written us=%" G_GINT64_FORMAT " pid=%d destination=%" G_GUINT64_FORMAT "\n",
-                static_cast<gint64>(time), getpid(), static_cast<guint64>(destination));
-        });
-    }
-    if (traceTouchReplies && encoder->messageName() == MessageName::AcceleratedSurface_FrameDone) {
-        g_printerr("SCROLL_TRACE stage=frame_ack_dequeue us=%" G_GINT64_FORMAT " surface=%" G_GUINT64_FORMAT "\n",
-            g_get_monotonic_time(), static_cast<guint64>(encoder->destinationID()));
-        bb10_ipc_transport_trace_write(m_bb10Transport, encoder->destinationID(), [](uint64_t surface, int64_t time) {
-            g_printerr("SCROLL_TRACE stage=frame_ack_written us=%" G_GINT64_FORMAT " surface=%" G_GUINT64_FORMAT "\n",
-                static_cast<gint64>(time), static_cast<guint64>(surface));
-        });
-    }
+
     UnixMessage outputMessage(encoder.get());
     if (outputMessage.attachments().size() > s_attachmentMaxAmount - 1)
         return false;

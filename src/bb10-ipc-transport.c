@@ -18,17 +18,9 @@ struct BB10IPCTransport {
     unsigned rx_offset,rx_received;BB10IPCFrameInfo rx_info;
     int tx_fds[BB10_IPC_MAX_FDS],rx_fds[BB10_IPC_MAX_FDS];
     char pending_ack;int deliver_after_ack;
-    int64_t (*trace_clock)(void);
-    void (*trace_write_complete)(uint64_t,int64_t);
-    uint64_t trace_write_id;
-    int64_t last_read_us;
+
 };
-void bb10_ipc_transport_set_trace_clock(BB10IPCTransport* t,int64_t (*now_us)(void))
-{t->trace_clock=now_us;}
-void bb10_ipc_transport_trace_write(BB10IPCTransport* t,uint64_t id,void (*complete)(uint64_t,int64_t))
-{t->trace_write_id=id;t->trace_write_complete=complete;}
-int64_t bb10_ipc_transport_last_read_us(const BB10IPCTransport* t)
-{return t->last_read_us;}
+
 static void close_list(int* fds,unsigned count){for(unsigned i=0;i<count;i++)if(fds[i]>=0)close(fds[i]);}
 static int nonblocking(int fd)
 {
@@ -93,10 +85,7 @@ static int write_data(BB10IPCTransport* t)
         if(n<=0)return -1;
         t->tx_offset+=(unsigned)n;
         if(t->tx_offset==t->tx_length){
-            if(t->trace_write_complete && t->trace_clock){
-                t->trace_write_complete(t->trace_write_id,t->trace_clock());
-                t->trace_write_complete=NULL;
-            }
+
             if (t->tx_mode == BB10_IPC_INLINE)
                 return finish_send(t);
             t->tx_state=TX_WAIT_PAYLOAD;
@@ -160,7 +149,7 @@ static int read_data(BB10IPCTransport* t)
         if(!bb10_ipc_header_decode_mode(t->rx,&t->rx_info,&t->rx_mode))return -1;
         t->rx_offset=0;t->rx_state=RX_BODY;}}
     else if(t->rx_state==RX_BODY){t->rx_offset+=(unsigned)n;if(t->rx_offset==t->rx_info.length){
-        if(t->trace_clock)t->last_read_us=t->trace_clock();
+
         t->rx_offset = 0;
         if (t->rx_mode == BB10_IPC_INLINE)
             t->frame_ready = 1;

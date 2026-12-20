@@ -1,4 +1,4 @@
-// Uninstalled research host. It is not a daily-use browser or a release UI.
+// Cascades browser host for the BB10 WPE port.
 #include <bb/cascades/Application>
 #include <clipboard/clipboard.h>
 #include <stdlib.h>
@@ -47,6 +47,7 @@
 #include <QtCore/QBuffer>
 #include <QtCore/QtConcurrentRun>
 #include <QtGui/QImage>
+#include <QtGui/QPainter>
 #include <bb/cascades/PinchEvent>
 #include <bb/cascades/PinchHandler>
 #include <QtCore/QRect>
@@ -69,7 +70,6 @@
 #include <bb/AbstractBpsEventHandler>
 #include <bps/screen.h>
 #include <screen/screen.h>
-#include "bb10-loop-profile.h"
 #include "browser-shell/browser-shell.h"
 #include "browser-shell/browser-script-dialog.h"
 #include "browser-shell/browser-option-menu.h"
@@ -95,10 +95,7 @@
 #include <cmath>
 #include <unistd.h>
 using namespace bb::cascades;
-/* stdout is shared with child processes and is unbuffered; puts() can be
- * interleaved byte-by-byte with their traces. Emit a test marker in one write. */
-static void reportFixtureMarker(const char* marker)
-{(void)write(STDOUT_FILENO,marker,strlen(marker));}
+
 static long long monotonicMilliseconds(){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;return (long long)t.tv_sec*1000+t.tv_nsec/1000000;}
 
 static QByteArray encodeHomeThumbnail(const QImage& source)
@@ -111,73 +108,13 @@ static QByteArray encodeHomeThumbnail(const QImage& source)
     if(!buffer.open(QIODevice::WriteOnly) || !tile.save(&buffer,"PNG"))return QByteArray();
     return thumbnail;
 }
-// Observe only the app's existing BPS stream. Cascades retains the Screen
-// context and remains the sole source of input events forwarded to WebKit.
-class ScreenTouchTrace : public bb::AbstractBpsEventHandler {
-public:
-    ScreenTouchTrace() { subscribe(screen_get_domain()); }
-private:
-    void event(bps_event_t* message) override {
-        if (bps_event_get_code(message) != BPS_SCREEN_EVENT)
-            return;
-        screen_event_t raw = screen_event_get_event(message);
-        int type = 0, pos[2] = { 0, 0 };
-        long long timestamp = 0;
-        if (!raw || screen_get_event_property_iv(raw, SCREEN_PROPERTY_TYPE, &type)
-            || (type != SCREEN_EVENT_MTOUCH_TOUCH && type != SCREEN_EVENT_MTOUCH_MOVE && type != SCREEN_EVENT_MTOUCH_RELEASE)
-            || screen_get_event_property_llv(raw, SCREEN_PROPERTY_TIMESTAMP, &timestamp)
-            || screen_get_event_property_iv(raw, SCREEN_PROPERTY_POSITION, pos))
-            return;
-        struct timespec wall;
-        if (clock_gettime(CLOCK_REALTIME, &wall))
-            return;
-        char line[176];
-        int len = snprintf(line, sizeof(line), "SCROLL_TRACE stage=screen_delivery us=%lld raw_ns=%lld wall_ns=%lld type=%d y=%d\n",
-            monotonicMilliseconds() * 1000, timestamp, (long long)wall.tv_sec * 1000000000 + wall.tv_nsec, type, pos[1]);
-        if (len > 0 && len < (int)sizeof(line))
-            (void)write(STDOUT_FILENO, line, len);
-    }
-};
-static long long processCpuMicroseconds(){struct timespec t;if(clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&t))return -1;return (long long)t.tv_sec*1000000+t.tv_nsec/1000;}
-struct ResearchWPEColor {double red,green,blue,alpha;};
-static int testUnderlineAPI(void* library){
-    typedef void* (*Create)(unsigned,unsigned);typedef void* (*Copy)(void*);typedef void (*Free)(void*);
-    typedef void (*Set)(void*,const ResearchWPEColor*);typedef const ResearchWPEColor* (*Get)(void*);typedef int (*Has)(void*);
-    Create create=reinterpret_cast<Create>(dlsym(library,"wpe_input_method_underline_new"));
-    Copy copy=reinterpret_cast<Copy>(dlsym(library,"wpe_input_method_underline_copy"));
-    Free release=reinterpret_cast<Free>(dlsym(library,"wpe_input_method_underline_free"));
-    Set set=reinterpret_cast<Set>(dlsym(library,"wpe_input_method_underline_set_color"));
-    Get get=reinterpret_cast<Get>(dlsym(library,"wpe_input_method_underline_get_color"));
-    Has has=reinterpret_cast<Has>(dlsym(library,"wpe_input_method_underline_has_color"));
-    if(!create || !copy || !release || !set || !get || !has){puts("FAIL underline fixture symbol lookup");return 30;}
-    void* original=create(1,4);if(!original){puts("FAIL underline fixture allocation");return 31;}
-    const ResearchWPEColor* current=get(original);
-    bool ok=current && !has(original) && current->red==0 && current->green==0 && current->blue==0 && current->alpha==1;
-    ResearchWPEColor explicitColor={0.25,0.5,0.75,1},transparent={0,0,0,0};
-    set(original,&explicitColor);current=get(original);
-    ok=ok && has(original) && current && current->red==0.25 && current->green==0.5 && current->blue==0.75 && current->alpha==1;
-    void* duplicate=copy(original);if(!duplicate){release(original);puts("FAIL underline fixture copy");return 32;}
-    set(original,NULL);current=get(original);
-    ok=ok && !has(original) && current && current->red==0 && current->green==0 && current->blue==0 && current->alpha==1;
-    current=get(duplicate);
-    ok=ok && has(duplicate) && current && current->red==0.25 && current->green==0.5 && current->blue==0.75 && current->alpha==1;
-    set(original,&transparent);current=get(original);
-    ok=ok && has(original) && current && current->alpha==0 && current->red==0 && current->green==0 && current->blue==0;
-    release(duplicate);release(original);
-    if(!ok){puts("FAIL underline fixture color semantics");return 33;}
-    puts("PASS Q10 WPE underline default, explicit, reset and copy API; no rendering tested");return 0;
-}
+
 static bool applicationIsForeground(){
     bool fullscreen=false,awake=false;QObject* app=QCoreApplication::instance();
     return app && QMetaObject::invokeMethod(app,"isFullscreen",Qt::DirectConnection,Q_RETURN_ARG(bool,fullscreen))
         && QMetaObject::invokeMethod(app,"isAwake",Qt::DirectConnection,Q_RETURN_ARG(bool,awake)) && fullscreen && awake;
 }
-static QByteArray touchIsolationPath(const char* name){
-    if(qgetenv("BB10_RESEARCH_KEY_SELFTEST")!="1" || qgetenv("BB10_RESEARCH_TOUCH_ISOLATION")!="1")return QByteArray();
-    QByteArray sandbox=qgetenv("SANDBOX");if(sandbox.isEmpty())return QByteArray();
-    return sandbox+"/data/"+name;
-}
-// The measured contact-minus-target bias belongs to this installation.
+
 static const int defaultPageZoomPercent=120;
 static const char pagePreferencesFile[]="data/bb10-browser/preferences.ini";
 static const char pageZoomKey[]="browser/pageZoomPercent";
@@ -189,36 +126,6 @@ static int savedPageZoomPercent()
     const int percent=settings.value(QLatin1String(pageZoomKey)).toInt(&ok);
     return ok && percent>=50 && percent<=200 && percent%10==0 ? percent : defaultPageZoomPercent;
 }
-
-static QPoint readWebTouchBias()
-{
-    // Screen already supplies coordinates in view pixels. A per-user finger
-    // bias may be tested explicitly, but must not shift ordinary hit tests.
-    if(qgetenv("BB10_RESEARCH_TEST_TOUCH_BIAS")!="1")return QPoint();
-    QFile file(QLatin1String("data/bb10-browser/web-touch-bias.txt"));
-    if(!file.open(QIODevice::ReadOnly))return QPoint();
-    const QList<QByteArray> axes=file.readLine(64).simplified().split(' ');
-    if(axes.size()!=2)return QPoint();
-    bool validX=false,validY=false;
-    const int x=axes[0].toInt(&validX),y=axes[1].toInt(&validY);
-    return validX&&validY&&x>=-64&&x<=64&&y>=-64&&y<=64?QPoint(x,y):QPoint();
-}
-
-static void traceApplicationState(const char* stage){
-    if(qgetenv("BB10_RESEARCH_TOUCH_TRACE")!="1" && qgetenv("BB10_RESEARCH_FOREGROUND_TEST")!="1" && qgetenv("BB10_RESEARCH_CURSOR_FIXTURE")!="1")return;
-    bool fullscreen=false,awake=false,thumbnail=false,invisible=false;
-    QObject* app=QCoreApplication::instance();
-    bool known=app && QMetaObject::invokeMethod(app,"isFullscreen",Qt::DirectConnection,Q_RETURN_ARG(bool,fullscreen))
-        && QMetaObject::invokeMethod(app,"isAwake",Qt::DirectConnection,Q_RETURN_ARG(bool,awake))
-        && QMetaObject::invokeMethod(app,"isThumbnailed",Qt::DirectConnection,Q_RETURN_ARG(bool,thumbnail))
-        && QMetaObject::invokeMethod(app,"isInvisible",Qt::DirectConnection,Q_RETURN_ARG(bool,invisible));
-    printf("TOUCH_APP_STATE stage=%s time_ms=%lld known=%d fullscreen=%d awake=%d thumbnail=%d invisible=%d\n",stage,monotonicMilliseconds(),known,fullscreen,awake,thumbnail,invisible);
-}
-static const char* scrollFixture="<!doctype html><html><head><title>SCROLL WAIT</title><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='height:5000px;margin:0;background:repeating-linear-gradient(#48b 0px,#48b 40px,#eba 40px,#eba 80px)'><script>var count=0,start=0;function step(t){if(!start)start=t;window.scrollTo(0,Math.min(1500,Math.floor((t-start)*0.5)));count++;if(t-start<3000)requestAnimationFrame(step);else document.title='SCROLL:'+count+':'+Math.floor(window.scrollY)}setTimeout(function(){requestAnimationFrame(step)},500)</script></body></html>";
-static const char* keySelfTestFixture="<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>KEY SELF TEST</title><style>body{font:16px sans-serif;margin:8px}input{width:95%;height:45px;font-size:22px}#status{margin-top:8px;color:#155}</style></head><body><b>网页输入框</b><p>测试输入法、候选、退格和回车。</p><form id='form'><input id='field' autocomplete='off'><button>提交</button></form><div id='status'>事件：等待输入</div><script>var f=document.getElementById('field'),s=document.getElementById('status'),active=false,n=0;function show(name){s.textContent='事件：'+name+'；长度：'+f.value.length+'；组合中：'+(active?'是':'否')+'；次数：'+(++n)}f.addEventListener('compositionstart',function(){active=true;show('组合开始')});f.addEventListener('compositionupdate',function(){show('组合更新')});f.addEventListener('compositionend',function(){active=false;show('组合结束')});f.addEventListener('input',function(){show('输入')});f.addEventListener('focus',function(){show('获得焦点')});f.addEventListener('blur',function(){show('失去焦点')});document.getElementById('form').addEventListener('submit',function(e){e.preventDefault();show('表单已提交')});</script></body></html>";
-static const char* identityTraceFixture="<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>IDENTITY TRACE</title><style>body{font:16px sans-serif}input{height:45px;width:90%}</style></head><body><p>焦点身份诊断：A → B → A</p><input id='a' value='a&#x1F600;b'><input id='b' value='test'><p id='status'>等待</p><script>var a=document.getElementById('a'),b=document.getElementById('b'),s=document.getElementById('status'),started=false;function inspect(){var v=a.value,bad=0,repl=0;for(var i=0;i<v.length;i++){var c=v.charCodeAt(i);if(c===65533)repl++;if(c>=55296&&c<=56319){if(i+1<v.length&&v.charCodeAt(i+1)>=56320&&v.charCodeAt(i+1)<=57343)i++;else bad++}else if(c>=56320&&c<=57343)bad++}s.textContent='孤立代理:'+bad+' 替换符:'+repl+' 长度:'+v.length+' 光标:'+a.selectionStart}function step(e,label){e.focus();if(e===a)e.setSelectionRange(1,3);if(e===b)e.setSelectionRange(4,4);s.textContent=label}a.addEventListener('input',inspect);function start(){if(started)return;started=true;setTimeout(function(){step(a,'A1')},400);setTimeout(function(){step(b,'B')},1600);setTimeout(function(){step(a,'A2')},2800);setTimeout(function(){a.setSelectionRange(2,2);inspect()},3400)}a.addEventListener('focus',start);b.addEventListener('focus',start)</script></body></html>";
-struct RecordedPhysicalKey {int delay,cap,symbol,modifiers,pressed,repeat;};
-
 
 struct Engine {
     void *library;
@@ -240,47 +147,27 @@ struct Engine {
     int (*touch)(void*,unsigned,unsigned,double,double);
     int (*timedTouch)(void*,unsigned,unsigned,double,double,unsigned)=0;
     void (*memoryWarning)(int)=0;
-    void (*reportProcessRoles)()=0;
     int (*pollFds)(void*,int*,int)=0;
     int (*qnx_key)(void*,int,unsigned,unsigned,unsigned);
-    int (*screen_route)(void*,int);
+
     void (*screenTouch)(void*,void(*)(void*,unsigned,unsigned,int,int,long long),void*)=0;
-    int (*screen_note_alt)(void*,int);
-    int (*screen_alt_held)(void*);
-    int (*screen_alt_enter_pending)(void*);
-    void (*screen_note_alt_enter)(void*,int,int);
-    int (*ime_update)(void*,const char*,unsigned);
-    int (*ime_style_fixture)(void*,unsigned);
-    int (*ime_commit)(void*,const char*);
-    int (*imf_cursor_fixture)(uint32_t,uint32_t,int);
-    int (*native_key_fixture)(void*);
-    int (*native_alt_fixture)(void*,int);
-    int (*native_modifier_fixture)(void*,int,unsigned,unsigned);
-    int (*physical_key_fixture)(void*,int,unsigned,unsigned,unsigned,unsigned);
-    unsigned (*native_key_callbacks)(void*);
-    unsigned (*native_key_match)(void*);
-    void* (*async_ime_open)(void*,uint64_t*);
-    int (*async_ime_post)(void*,uint64_t,int,const uint32_t*,size_t,unsigned);
-    int (*async_ime_close)(void*);
-    int (*ime_route_register)(void*,uint64_t,uint32_t,uint32_t);
-    int (*ime_route_post)(uint32_t,uint32_t,int,const uint32_t*,size_t,unsigned);
-    int (*ime_route_retire)(uint32_t,uint32_t);
+
+
+    int (*physical_key)(void*,int,unsigned,unsigned,unsigned,unsigned);
+
     int (*iterate)(void*);
     int (*finished)(void*);
     int (*failed)(void*);
     int (*loading)(void*);
     const char* (*uri)(void*);
-    unsigned (*tls_errors)(void*);
     unsigned (*frames)(void*);
-    void (*closeLab)(void*)=0;
-    void (*scrollLab)(void*,int)=0;
-    void (*setTouchReplyWake)(void (*)(void*),void*)=0;
+
     void (*setFrameWake)(void (*)(void*),void*)=0;
     void (*setOrderedInlineIPC)(int)=0;
     int (*dispatchReady)()=0;
     int (*viewportTouchAllowed)(void*)=0;
     const char* (*title)(void*);
-    int (*sample)(void*,unsigned char*,int*);
+
     void (*destroy)(void*);
     /* Optional: JavaScript dialogs. Without them WebKit answers with defaults. */
     unsigned (*dialog_peek)(void*,int*,const char**,const char**,int*);
@@ -317,7 +204,6 @@ struct Engine {
     const char* (*unwrap_uri)(void*);
     void (*fcc_snapshot)(void*,int,int,unsigned)=0;
     int (*fcc_result)(void*,unsigned,char*,unsigned)=0;
-    void (*fcc_range)(void*,unsigned,int,int)=0;
     void (*fcc_clear)(void*,unsigned)=0;
     void (*fcc_exchange)(void*,unsigned,unsigned,int,const char*,const char*,int,int)=0;
     void (*fcc_exchange_scroll)(void*,unsigned,unsigned,int,const char*,const char*,int,int,double)=0;
@@ -347,7 +233,7 @@ struct Engine {
     void (*copy_page_word)(void*,unsigned)=0;
     void (*fetch_page_word_text)(void*,unsigned)=0;
     int (*page_word_text_result)(void*,unsigned,const char**)=0;
-    Engine():library(0),create(0),load(0),load_html(0),back(0),forward(0),can_back(0),can_forward(0),reload(0),set_desktop(0),has_reloadable_uri(0),resize(0),visible(0),focus(0),touch(0),qnx_key(0),screen_route(0),screen_note_alt(0),screen_alt_held(0),screen_alt_enter_pending(0),screen_note_alt_enter(0),ime_update(0),ime_style_fixture(0),ime_commit(0),imf_cursor_fixture(0),native_key_fixture(0),native_alt_fixture(0),native_modifier_fixture(0),physical_key_fixture(0),native_key_callbacks(0),native_key_match(0),async_ime_open(0),async_ime_post(0),async_ime_close(0),ime_route_register(0),ime_route_post(0),ime_route_retire(0),iterate(0),finished(0),failed(0),loading(0),uri(0),tls_errors(0),frames(0),title(0),sample(0),destroy(0),dialog_peek(0),dialog_respond(0),option_peek(0),option_item(0),option_respond(0),selection_geometry(0),edit(0),progress(0),stop(0),commit_serial(0),set_error_pages(0),failure_peek(0),show_error_page(0),session_save(0),session_free(0),session_restore(0),session_reset(0),new_window_peek(0),keyboard_route(0),blocked_serial(0),blocked_uri(0),unwrap_serial(0),unwrap_uri(0) {}
+    Engine():library(0),create(0),load(0),load_html(0),back(0),forward(0),can_back(0),can_forward(0),reload(0),set_desktop(0),has_reloadable_uri(0),resize(0),visible(0),focus(0),touch(0),qnx_key(0),physical_key(0),iterate(0),finished(0),failed(0),loading(0),uri(0),frames(0),title(0),destroy(0),dialog_peek(0),dialog_respond(0),option_peek(0),option_item(0),option_respond(0),selection_geometry(0),edit(0),progress(0),stop(0),commit_serial(0),set_error_pages(0),failure_peek(0),show_error_page(0),session_save(0),session_free(0),session_restore(0),session_reset(0),new_window_peek(0),keyboard_route(0),blocked_serial(0),blocked_uri(0),unwrap_serial(0),unwrap_uri(0) {}
     bool open(const char* path) {
         library=dlopen(path,RTLD_NOW|RTLD_LOCAL);if(!library){printf("engine load: %s\n",dlerror());return false;}
         create=reinterpret_cast<void*(*)(const char*,const char*,int,int)>(dlsym(library,"bb10_research_browser_probe_new_identified"));
@@ -369,48 +255,29 @@ struct Engine {
         timedTouch=reinterpret_cast<int(*)(void*,unsigned,unsigned,double,double,unsigned)>(dlsym(library,"bb10_research_browser_probe_timed_touch"));
         viewportTouchAllowed=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_viewport_touch_allowed"));
         memoryWarning=reinterpret_cast<void(*)(int)>(dlsym(library,"bb10_research_handle_memory_warning"));
-        reportProcessRoles=reinterpret_cast<void(*)()>(dlsym(library,"bb10_research_report_process_roles"));
-        if(!memoryWarning || !reportProcessRoles)return false;
+        if(!memoryWarning)return false;
         pollFds=reinterpret_cast<int(*)(void*,int*,int)>(dlsym(library,"bb10_research_browser_probe_poll_fds"));
         drag_threshold=reinterpret_cast<unsigned(*)(void*)>(dlsym(library,"bb10_research_browser_probe_drag_threshold"));
         qnx_key=reinterpret_cast<int(*)(void*,int,unsigned,unsigned,unsigned)>(dlsym(library,"bb10_research_browser_probe_qnx_key"));
-        screen_route=reinterpret_cast<int(*)(void*,int)>(dlsym(library,"bb10_research_browser_probe_set_screen_route"));
+
         screenTouch=reinterpret_cast<decltype(screenTouch)>(dlsym(library,"bb10_research_browser_probe_screen_touch"));
-        screen_note_alt=reinterpret_cast<int(*)(void*,int)>(dlsym(library,"bb10_research_browser_probe_note_alt"));
-        screen_alt_held=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_alt_held"));
-        screen_alt_enter_pending=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_alt_enter_pending"));
-        screen_note_alt_enter=reinterpret_cast<void(*)(void*,int,int)>(dlsym(library,"bb10_research_browser_probe_note_alt_enter"));
-        ime_update=reinterpret_cast<int(*)(void*,const char*,unsigned)>(dlsym(library,"bb10_research_browser_probe_ime_update"));
-        ime_style_fixture=reinterpret_cast<int(*)(void*,unsigned)>(dlsym(library,"bb10_research_browser_probe_style_fixture"));
-        ime_commit=reinterpret_cast<int(*)(void*,const char*)>(dlsym(library,"bb10_research_browser_probe_ime_commit"));
-        imf_cursor_fixture=reinterpret_cast<int(*)(uint32_t,uint32_t,int)>(dlsym(library,"bb10_research_browser_probe_imf_cursor_fixture"));
-        native_key_fixture=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_native_key_fixture"));
-        native_alt_fixture=reinterpret_cast<int(*)(void*,int)>(dlsym(library,"bb10_research_browser_probe_native_alt_fixture"));
-        native_modifier_fixture=reinterpret_cast<int(*)(void*,int,unsigned,unsigned)>(dlsym(library,"bb10_research_browser_probe_native_modifier_fixture"));
-        physical_key_fixture=reinterpret_cast<int(*)(void*,int,unsigned,unsigned,unsigned,unsigned)>(dlsym(library,"bb10_research_browser_probe_physical_key_fixture"));
-        native_key_callbacks=reinterpret_cast<unsigned(*)(void*)>(dlsym(library,"bb10_research_browser_probe_native_key_callbacks"));
-        native_key_match=reinterpret_cast<unsigned(*)(void*)>(dlsym(library,"bb10_research_browser_probe_native_key_match"));
-        async_ime_open=reinterpret_cast<void*(*)(void*,uint64_t*)>(dlsym(library,"bb10_research_browser_probe_async_ime_open"));
-        async_ime_post=reinterpret_cast<int(*)(void*,uint64_t,int,const uint32_t*,size_t,unsigned)>(dlsym(library,"bb10_research_browser_probe_async_ime_post"));
-        async_ime_close=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_async_ime_close"));
-        ime_route_register=reinterpret_cast<int(*)(void*,uint64_t,uint32_t,uint32_t)>(dlsym(library,"bb10_research_browser_probe_ime_route_register"));
-        ime_route_post=reinterpret_cast<int(*)(uint32_t,uint32_t,int,const uint32_t*,size_t,unsigned)>(dlsym(library,"bb10_research_browser_probe_ime_route_post"));
-        ime_route_retire=reinterpret_cast<int(*)(uint32_t,uint32_t)>(dlsym(library,"bb10_research_browser_probe_ime_route_retire"));
+
+
+        physical_key=reinterpret_cast<int(*)(void*,int,unsigned,unsigned,unsigned,unsigned)>(dlsym(library,"bb10_research_browser_probe_physical_key_fixture"));
+
         iterate=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_iterate"));
         finished=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_finished"));
         failed=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_failed"));
         loading=reinterpret_cast<int(*)(void*)>(dlsym(library,"bb10_research_browser_probe_loading"));
-        setTouchReplyWake=reinterpret_cast<void(*)(void (*)(void*),void*)>(dlsym(library,"bb10_research_set_touch_reply_wake"));
+
         setFrameWake=reinterpret_cast<void(*)(void (*)(void*),void*)>(dlsym(library,"bb10_research_set_frame_wake"));
         setOrderedInlineIPC=reinterpret_cast<void(*)(int)>(dlsym(library,"bb10_research_set_ordered_inline_ipc"));
         dispatchReady=reinterpret_cast<int(*)()>(dlsym(library,"bb10_research_dispatch_ready"));
-        closeLab=reinterpret_cast<void(*)(void*)>(dlsym(library,"bb10_research_browser_probe_close_lab"));
-        scrollLab=reinterpret_cast<void(*)(void*,int)>(dlsym(library,"bb10_research_browser_probe_scroll_lab"));
+
         uri=reinterpret_cast<const char*(*)(void*)>(dlsym(library,"bb10_research_browser_probe_uri"));
-        tls_errors=reinterpret_cast<unsigned(*)(void*)>(dlsym(library,"bb10_research_browser_probe_tls_errors"));
         frames=reinterpret_cast<unsigned(*)(void*)>(dlsym(library,"bb10_research_browser_probe_frames"));
         title=reinterpret_cast<const char*(*)(void*)>(dlsym(library,"bb10_research_browser_probe_title"));
-        sample=reinterpret_cast<int(*)(void*,unsigned char*,int*)>(dlsym(library,"bb10_research_browser_probe_native_sample"));
+
         destroy=reinterpret_cast<void(*)(void*)>(dlsym(library,"bb10_research_browser_probe_free"));
         dialog_peek=reinterpret_cast<unsigned(*)(void*,int*,const char**,const char**,int*)>(dlsym(library,"bb10_research_browser_probe_dialog_peek"));
         dialog_respond=reinterpret_cast<int(*)(void*,unsigned,int,const char*,int)>(dlsym(library,"bb10_research_browser_probe_dialog_respond"));
@@ -440,7 +307,6 @@ struct Engine {
         unwrap_uri=reinterpret_cast<const char*(*)(void*)>(dlsym(library,"bb10_research_browser_probe_unwrap_uri"));
         fcc_snapshot=reinterpret_cast<void(*)(void*,int,int,unsigned)>(dlsym(library,"bb10_research_browser_probe_fcc_snapshot"));
         fcc_result=reinterpret_cast<int(*)(void*,unsigned,char*,unsigned)>(dlsym(library,"bb10_research_browser_probe_fcc_result"));
-        fcc_range=reinterpret_cast<void(*)(void*,unsigned,int,int)>(dlsym(library,"bb10_research_browser_probe_fcc_range"));
         fcc_clear=reinterpret_cast<void(*)(void*,unsigned)>(dlsym(library,"bb10_research_browser_probe_fcc_clear"));
         fcc_exchange=reinterpret_cast<void(*)(void*,unsigned,unsigned,int,const char*,const char*,int,int)>(dlsym(library,"bb10_research_browser_probe_fcc_exchange"));
         fcc_exchange_scroll=reinterpret_cast<void(*)(void*,unsigned,unsigned,int,const char*,const char*,int,int,double)>(dlsym(library,"bb10_research_browser_probe_fcc_exchange_scroll"));
@@ -470,44 +336,9 @@ struct Engine {
         fetch_page_word_text=reinterpret_cast<void(*)(void*,unsigned)>(dlsym(library,"bb10_research_browser_probe_fetch_page_word_text"));
         page_word_text_result=reinterpret_cast<int(*)(void*,unsigned,const char**)>(dlsym(library,"bb10_research_browser_probe_page_word_text_result"));
         if(!session_save || !session_free || !session_restore || !session_reset)session_save=0,session_free=0,session_restore=0,session_reset=0;
-        return create && load && load_html && back && forward && reload && resize && visible && touch && qnx_key && iterate && finished && tls_errors && frames && title && sample && destroy;
+        return create && load && load_html && back && forward && reload && resize && visible && touch && qnx_key && iterate && finished && frames && title && destroy;
     }
 };
-/* Deterministic page for the touch-selection diagnostic: fixed padding and
- * line height so a coordinate I choose here is the coordinate the device
- * receives, plus a title feed that reports what WebKit actually selected.
- * Loading it never needs the address bar, so the test can run unattended. */
-static const char dialogFixture[]=
-    "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>DIALOG READY</title>"
-    "<style>body{margin:12px;font:18px sans-serif}button,select{display:block;width:100%;min-height:56px;margin:6px 0;font-size:18px}a{display:block;margin:12px 0;font-size:18px}pre{white-space:pre-wrap}</style></head><body>"
-    "<p>JavaScript 对话框与下拉菜单诊断页。耗时明显大于 0 毫秒表示页面在等待你的回答。</p>"
-    "<select id='s1'><option>请选择水果</option><optgroup label='常见'><option>苹果</option><option>香蕉</option></optgroup><optgroup label='其他'><option disabled>榴莲（不可选）</option><option>Kiwi 奇异果</option></optgroup></select>"
-    "<select id='s2'></select>"
-    "<p id='ct'>剪贴板测试：中文 English 123 \u2713</p><button id='cp'>复制上面这段文字到系统剪贴板</button><textarea id='ta' rows='3' style='box-sizing:border-box;width:100%;height:120px;font-size:18px' placeholder='稍后用于测试粘贴'>输入框 selection test 文字</textarea>"
-    "<button id='sw'>选中上面段落中的 English</button><button id='st'>选中输入框中的 selection</button>"
-    "<button id='a'>alert</button><button id='c'>confirm</button><button id='p'>prompt（默认文字：默认）</button>"
-    "<button id='m'>连续 5 次 alert（本页第 4 个对话框起出现“阻止其他对话框？”，前面的测试也计入；重新打开本页可清零）</button>"
-    "<button id='u'>开启离开确认</button><a href='https://example.com/'>离开到 example.com（先开启离开确认）</a><pre id='log'></pre><div style='height:900px'>（留白，便于滚动后再测试选区标记）</div>"
-    "<script>function log(s){var e=document.getElementById('log');e.textContent=s+'\\n'+e.textContent;document.title='DIALOG '+s}"
-    "a.onclick=function(){var t=Date.now();alert('alert 测试：中文 ABC \\ud83d\\ude00');log('alert done '+(Date.now()-t)+'ms')};"
-    "c.onclick=function(){var t=Date.now(),r=confirm('confirm 测试：确定还是取消？');log('confirm='+r+' '+(Date.now()-t)+'ms')};"
-    "p.onclick=function(){var t=Date.now(),r=prompt('prompt 测试：请输入文字','默认');log('prompt='+(r===null?'null':JSON.stringify(r))+' '+(Date.now()-t)+'ms')};"
-    "m.onclick=function(){var w=[];for(var i=0;i<5;i++){var t=Date.now();alert('第 '+(i+1)+' 次');w.push(Date.now()-t)}log('burst ms='+w.join(','))};"
-    "var s2=document.getElementById('s2');for(var i=1;i<=200;i++){var o=document.createElement('option');o.textContent='长列表第 '+i+' 项';s2.appendChild(o)}s2.selectedIndex=99;"
-    "var t0=Date.now();['s1','s2'].forEach(function(id){var e=document.getElementById(id);['touchstart','touchend','mousedown','mouseup','click','focus','blur','change'].forEach(function(n){e.addEventListener(n,function(){log(id+' '+n+' @'+(Date.now()-t0)+'ms'+(n==='change'?' value='+e.value:''))})})});"
-    "window.addEventListener('blur',function(){log('window blur @'+(Date.now()-t0)+'ms')});window.addEventListener('focus',function(){log('window focus @'+(Date.now()-t0)+'ms')});"
-    "cp.onclick=function(){var r=document.createRange();r.selectNodeContents(document.getElementById('ct'));var s=getSelection();s.removeAllRanges();s.addRange(r);var ok=document.execCommand('copy');s.removeAllRanges();log('copy execCommand='+ok)};"
-    "document.addEventListener('selectionchange',function(){var s=getSelection();log('selectionchange type='+s.type+' text='+JSON.stringify(String(s).slice(0,20)))});"
-    "sw.onclick=function(){var t=document.getElementById('ct').firstChild,i=t.data.indexOf('English'),r=document.createRange();r.setStart(t,i);r.setEnd(t,i+7);var s=getSelection();s.removeAllRanges();s.addRange(r);log('selected English')};"
-    "st.onclick=function(){ta.focus();var i=ta.value.indexOf('selection');ta.setSelectionRange(i,i+9);log('selected in textarea')};"
-    "u.onclick=function(){window.onbeforeunload=function(e){e.preventDefault();e.returnValue='';return ''};log('beforeunload on')};"
-    "</script></body></html>";
-struct AsyncIMEWorker {Engine* engine;uint32_t pid,component;int ok;};
-static void* sendAsyncIME(void* data){
-    AsyncIMEWorker* w=(AsyncIMEWorker*)data;uint32_t preedit[]={'A',0x1f600},commit[]={0x4e2d};
-    w->ok=w->engine->ime_route_post(w->pid,w->component,0,preedit,2,3) && w->engine->ime_route_post(w->pid,w->component,1,commit,1,0);
-    preedit[0]='x';commit[0]='x';return NULL;
-}
 
 /* Input ownership: one authority decides who receives input, instead of every
  * callback restoring "web focus" on its own.
@@ -521,67 +352,24 @@ static void* sendAsyncIME(void* data){
  * page touches to WebKit, hold WPE focus. Owning anything else means: do not
  * deliver, and release anything still held. */
 enum InputOwner { OwnerBackground=0,OwnerWeb=1,OwnerAddress=2,OwnerNativeDialog=3,OwnerPanel=4,OwnerNativeEditor=5 };
-static const char* inputOwnerName(InputOwner owner){
-    switch(owner){
-    case OwnerWeb:return "web";
-    case OwnerAddress:return "address";
-    case OwnerNativeDialog:return "native-dialog";
-    case OwnerPanel:return "panel";
-    case OwnerNativeEditor:return "native-editor";
-    default:return "background";
-    }
-}
 
 class ResearchHost : public QObject {
     Q_OBJECT
 public:
-    ResearchHost(Engine* engine,ForeignWindowControl* control,TextField* address,Button* mode,bool selftest,bool httpsTest,bool tapTest,bool focusProbe,bool asyncTest,bool modeTest,int perfTest,bool idleTest,QObject* parent)
-        :QObject(parent),m_engine(engine),m_control(control),m_address(address),m_mode(mode),m_shell(0),m_keyStatus(0),m_recordButton(0),m_nativeTest(0),m_recording(false),m_recordOverflow(false),m_recordLastTime(0),m_browser(0),m_asyncQueue(0),m_selftest(selftest),m_httpsTest(httpsTest),m_tapTest(tapTest),m_focusProbe(focusProbe),m_asyncTest(asyncTest),m_modeTest(modeTest),m_perfTest(perfTest),m_idleTest(idleTest),m_routeActive(false),m_desktop(false),m_attached(false),m_failed(false),m_contact(false),m_focusObserved(false),m_submitObserved(false),m_foregroundPerfStarted(false),m_nativeInputObserved(false),m_altExperimentDown(false),m_altCallbackCount(0),m_sequence(0),m_testPhase(0),m_testFrames(0),m_mobileWidth(0),m_tapStart(0),m_cpuStart(0),m_owner(OwnerBackground),m_ownerReason("startup"),m_contactStart(0),m_gestureAborts(0),m_touchLastX(0),m_touchLastY(0) {
+    ResearchHost(Engine* engine,ForeignWindowControl* control,TextField* address,QObject* parent)
+        :QObject(parent),m_engine(engine),m_control(control),m_address(address),m_mode(0),m_shell(0),m_browser(0),m_desktop(false),m_attached(false),m_failed(false),m_contact(false),m_sequence(0),m_owner(OwnerBackground),m_contactStart(0),m_touchLastX(0),m_touchLastY(0) {
         m_memoryInfo=new bb::MemoryInfo(this);
         connect(m_memoryInfo,SIGNAL(lowMemory(bb::LowMemoryWarningLevel::Type)),
                 this,SLOT(systemMemoryWarning(bb::LowMemoryWarningLevel::Type)));
-        if((m_closeLab=QFile::exists("data/bb10-browser/close-lab.enabled"))){
-            if(QFile::exists("data/bb10-browser/close-lab-private.enabled"))
-                qputenv("BB10_RESEARCH_EPHEMERAL","1");
-            QTimer* timer=new QTimer(this);
-            connect(timer,SIGNAL(timeout()),this,SLOT(closeLabTick()));
-            timer->start(350);
-        }
-        if(QFile::exists("data/bb10-browser/scroll-lab.enabled")){
-            m_scrollLabTimer = new QTimer(this);
-            connect(m_scrollLabTimer,SIGNAL(timeout()),this,SLOT(scrollLabTick()));
-            m_scrollLabTimer->start(400);
-        }
-        if(QFile::exists("data/bb10-browser/memory-fixture.enabled")){
-            qputenv("BB10_RESEARCH_MEMORY_TRACE","1");
-            QTimer* fixtureTimer=new QTimer(this);
-            connect(fixtureTimer,SIGNAL(timeout()),this,SLOT(memoryFixtureTick()));
-            fixtureTimer->start(1000);
-        }
-        if (qgetenv("BB10_RESEARCH_SCROLL_TRACE") == "1")
-            m_screenTouchTrace.reset(new ScreenTouchTrace);
+
         m_dialogs=new BB10ScriptDialogPresenter(this);
         if(!connect(m_dialogs,SIGNAL(answered(unsigned,bool,QString,bool)),this,SLOT(scriptDialogAnswered(unsigned,bool,QString,bool))) || !connect(m_dialogs,SIGNAL(activeChanged(bool)),this,SLOT(scriptDialogActive(bool))))
             puts("FAIL script dialog signal connections");
         m_options=new BB10OptionMenuPresenter(this);
         if(!connect(m_options,SIGNAL(chosen(unsigned,int)),this,SLOT(optionMenuChosen(unsigned,int))) || !connect(m_options,SIGNAL(activeChanged(bool)),this,SLOT(optionMenuActive(bool))))
             puts("FAIL option menu signal connections");
-        m_timer=new QTimer(this);connect(m_timer,SIGNAL(timeout()),this,SLOT(pump()));m_timer->start(qgetenv("BB10_RESEARCH_FAST_PUMP")=="1"?5:10);
-        if(m_focusProbe && qgetenv("BB10_RESEARCH_IME_EXIT_RECOVERY")=="1" && qgetenv("BB10_RESEARCH_IME_PROCESS_EXIT_FAULT")=="1" && qgetenv("BB10_RESEARCH_KEY_SELFTEST")=="1" && m_engine->failed && m_engine->finished && m_engine->load_html){
-            m_exitRecoveryPhase=0;
-            if(qgetenv("BB10_RESEARCH_IME_EXIT_RECOVERY_AUTODRIVER")=="1" && qgetenv("BB10_RESEARCH_IME_IDENTITY_TRACE")=="1" && m_engine->physical_key_fixture)m_exitDriverPhase=0;
-        }
-        if(m_focusProbe && qgetenv("BB10_RESEARCH_SNAPSHOT_EDITOR_PROBE")=="1"){
-            QObject* app=QCoreApplication::instance();
-            bool connected=app && connect(app,SIGNAL(thumbnail()),this,SLOT(suspendWebFocus())) && connect(app,SIGNAL(invisible()),this,SLOT(suspendWebFocus())) && connect(app,SIGNAL(asleep()),this,SLOT(suspendWebFocus())) && connect(app,SIGNAL(fullscreen()),this,SLOT(resumeWebFocus())) && connect(app,SIGNAL(awake()),this,SLOT(resumeWebFocus()));
-            printf("TRACE web lifecycle signals connected=%d focus_api=%d\n",connected,!!m_engine->focus);
-        }
-        if((m_perfTest || m_asyncTest) && qgetenv("BB10_RESEARCH_FOREGROUND_TEST")=="1"){
-            QObject* app=QCoreApplication::instance();
-            bool connected=app && connect(app,SIGNAL(thumbnail()),this,SLOT(foregroundLost())) && connect(app,SIGNAL(invisible()),this,SLOT(foregroundLost())) && connect(app,SIGNAL(asleep()),this,SLOT(foregroundLost()));
-            if(!connected){m_failed=true;puts("FAIL foreground lifecycle signal connections");QCoreApplication::exit(13);}
-        }
-        if(m_selftest)QTimer::singleShot(qgetenv("BB10_RESEARCH_FOREGROUND_TEST")=="1"?240000:(m_httpsTest || m_asyncTest)?90000:45000,this,SLOT(timeout()));
+        m_timer=new QTimer(this);connect(m_timer,SIGNAL(timeout()),this,SLOT(pump()));m_timer->start(10);
+
     }
     /* "%s" is replaced by the encoded query; empty disables search. */
     void setSearchTemplate(const QByteArray& urlTemplate){m_searchTemplate=urlTemplate;}
@@ -595,7 +383,7 @@ public:
         connect(shell,SIGNAL(incognitoChanged(bool)),m_downloads,SLOT(setIncognito(bool)));
         connect(m_downloads,SIGNAL(activeChanged(bool)),this,SLOT(scriptDialogActive(bool)));
     }
-    void configureKeySelfTest(TextField* nativeField,Label* status,Button* recordButton){m_nativeTest=nativeField;m_keyStatus=status;m_recordButton=recordButton;}
+
     /* Capabilities that do not depend on a loaded page. */
     unsigned baseShellCapabilities() const {
         unsigned caps=BB10BrowserShell::Navigate|BB10BrowserShell::Home;
@@ -609,18 +397,33 @@ public:
     void applyInitialShellState(){if(m_shell){m_shell->setCapabilities(baseShellCapabilities());pushTabsToShell();}}
     void configureBrowserShell(BB10BrowserShell* shell){
         // Child web processes inherit this before the first view is created.
-        // The comparison harness controls each path independently.
-        if(qgetenv("BB10_RESEARCH_FRAME_TIMELINE").isEmpty() && qgetenv("BB10_RESEARCH_PIPELINED_TOUCH").isEmpty()
-            && m_engine->setFrameWake && m_engine->dispatchReady && m_engine->setOrderedInlineIPC
+
+        if(m_engine->setFrameWake && m_engine->dispatchReady && m_engine->setOrderedInlineIPC
             && qputenv("BB10_SCROLL_PACING","1")){
             m_frameWakeEnabled=true;
             m_engine->setOrderedInlineIPC(1);
         }
-        m_shell=shell;m_dialogFixture=m_dialogFixturePending=qgetenv("BB10_RESEARCH_DIALOG_FIXTURE")=="1";if(qgetenv("BB10_RESEARCH_SHELL_HISTORY_TEST")=="1"){m_shellHistoryPhase=0;m_shellHistoryDeadline=monotonicMilliseconds()+120000;}
-        /* Proves the input-method switches set by the bootstrap reached the
-         * app. Their absence is the first thing to check when text input
-         * behaves like the pre-IMF builds. */
-        printf("INPUT_IME host system=%d keys=imf_physical=%d panel=%d\n",qgetenv("BB10_RESEARCH_SYSTEM_IME")=="1",qgetenv("BB10_RESEARCH_IMF_PHYSICAL_KEYS")=="1",qgetenv("BB10_RESEARCH_IME_PANEL_PROBE")=="1");
+        m_shell=shell;
+
+    }
+    // Some BB10 releases expose no matching theme bitmap. Keep selection
+    // handles usable there without bundling files extracted from the device.
+    Image pageGripImage()
+    {
+        Image stock=stockPageGrip();
+        if(!stock.isNull())return stock;
+        QImage knob(42,44,QImage::Format_ARGB32_Premultiplied);
+        knob.fill(0);
+        QPainter painter(&knob);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Qt::white,2));
+        painter.setBrush(QColor(0,146,204));
+        painter.drawEllipse(QRectF(2,3,38,38));
+        painter.end();
+        QByteArray png;
+        QBuffer out(&png);
+        if(!out.open(QIODevice::WriteOnly) || !knob.save(&out,"PNG"))return Image();
+        return Image(png);
     }
     // The Q10 ROM's Cascades theme stores its selection knob as an encoded
     // PNG. ImageView cannot resolve the theme's internal tfs:// URLs. Read
@@ -681,16 +484,13 @@ public:
             m_pageGripHit[i]=hit;
         }
     }
-    ~ResearchHost(){endTouchGesture("destroy");bb10_tab_list_free(m_normalTabs);bb10_tab_list_free(m_tabs);m_tabs=0;if(m_routeActive)m_engine->ime_route_retire((uint32_t)getpid(),0xfffffffeu);if(m_asyncQueue && !m_engine->async_ime_close(m_asyncQueue))puts("FAIL closing experimental IME queue");if(m_browser){m_engine->visible(m_browser,0);m_engine->destroy(m_browser);}}
+    ~ResearchHost(){endTouchGesture("destroy");bb10_tab_list_free(m_normalTabs);bb10_tab_list_free(m_tabs);m_tabs=0;if(m_browser){m_engine->visible(m_browser,0);m_engine->destroy(m_browser);}}
     /* ---- input ownership ------------------------------------------------
      * Live UI state, not the ownership enum: a stale owner must never leave
      * the page untappable, which is indistinguishable from "the page ignores
      * taps" and is exactly the failure this layer has to rule out. */
     bool webInteractionAllowed(){
-        /* The unattended selection probe injects its own touches inside the
-         * process, so it does not need a real foreground window: the Screen
-         * focus rules that protect injected system input do not apply. Every
-         * ordinary touch still goes through the foreground check below. */
+
         if(!m_browser || m_failed || !applicationIsForeground())return false;
         if(m_shell && (m_shell->homeVisible() || m_shell->menuOpen() || m_shell->libraryVisible()))return false;
         if(m_dialogs->active() || m_options->active() || (m_downloads && m_downloads->active()))return false;
@@ -716,21 +516,14 @@ public:
     }
     static void consumeScreenTouch(void* data,unsigned phase,unsigned id,int x,int y,long long timestamp)
     {
-        BB10LoopScope profile("host_screen_touch");
+
         ResearchHost* host=static_cast<ResearchHost*>(data);
-        if(host->m_scrollLabStart>=0)host->stopScrollLab();
-        if(host->m_closeLab && phase!=1 && x>500 && y<150)
-            fprintf(stderr,"CLOSE_HOST phase=%u x=%d y=%d accept=%d\n",phase,x,y,host->webInteractionAllowed());
+
         if(!host->webInteractionAllowed())return;
         const long long now=monotonicMilliseconds();
         const long long sample=screenTouchTime(timestamp,now);
         if(sample>=0 && sample<host->m_nativeTouchSince)return;
-        if(qgetenv("BB10_RESEARCH_SCROLL_TRACE")=="1"){
-            char line[196];
-            int n=snprintf(line,sizeof(line),"SCROLL_TRACE stage=screen_native us=%lld raw=%lld sample_ms=%lld phase=%u id=%u x=%d y=%d\n",
-                now*1000,timestamp,sample,phase,id,x,y);
-            if(n>0 && n<(int)sizeof(line))(void)write(STDOUT_FILENO,line,n);
-        }
+
         host->dispatchScreenTouch(phase,id,QPointF(x,y),sample);
     }
     void dispatchScreenTouch(unsigned phase,unsigned id,const QPointF& position,long long sample)
@@ -827,25 +620,23 @@ public:
     }
     void setInputOwner(InputOwner next,const char* reason){
         InputOwner previous=m_owner;
-        if(!m_browser){m_owner=next;m_ownerReason=reason;return;}
+        if(!m_browser){m_owner=next;return;}
         if(previous==next){
             /* Re-assert the routing after a page rebuild, but never re-request
              * focus here: a focus move during a touch is one of the suspected
              * causes of Cascades cancelling taps. */
-            if(next==OwnerWeb && m_control->forwardedInputTypes()!=webInputTypes()){applyInputRouting();printf("INPUT_OWNER reassert to=web reason=%s forwarded=%d\n",reason,(int)m_control->forwardedInputTypes());}
+            if(next==OwnerWeb && m_control->forwardedInputTypes()!=webInputTypes()){applyInputRouting();}
             return;
         }
         if(previous==OwnerWeb){
             endTouchGesture("owner-change");
             releaseHeldKeys("owner-change");
-            m_altExperimentDown=false;
+
         }
-        m_owner=next;m_ownerReason=reason;
+        m_owner=next;
         if(next==OwnerWeb)m_nativeTouchSince=monotonicMilliseconds();
         applyInputRouting();
-        printf("INPUT_OWNER from=%s to=%s reason=%s view_focused=%d address_focused=%d forwarded=%d\n",
-               inputOwnerName(previous),inputOwnerName(next),reason,m_control->isFocused(),
-               m_address?m_address->isFocused():-1,(int)m_control->forwardedInputTypes());
+
     }
     /* A gesture in flight belongs to whatever is losing input. It is ended
      * with a cancel, never with a synthesised up. */
@@ -861,25 +652,24 @@ public:
             m_pageWordPending=0;
             return;
         }
-        ++m_gestureAborts;
-        printf("TOUCH_HOST abort reason=%s seq=%u x=%.0f y=%.0f\n",reason,m_sequence,m_touchLastX,m_touchLastY);
+
         if(m_browser && m_engine->touch)m_engine->touch(m_browser,3,m_sequence,m_touchLastX,m_touchLastY);
     }
     /* Keys still held when the page stops owning input must not come back as
      * stuck modifiers (Alt held while a dialog opened, for example). */
     void releaseHeldKeys(const char* reason){
         if(m_downKeys.isEmpty())return;
-        int delivered=0;
+
         for(QSet<unsigned>::const_iterator it=m_downKeys.constBegin();it!=m_downKeys.constEnd();++it)
-            if(m_engine->qnx_key && m_engine->qnx_key(m_browser,0,*it,*it,0))++delivered;
-        printf("KEY_HOST released_held count=%d delivered=%d reason=%s\n",m_downKeys.size(),delivered,reason);
+            if(m_engine->qnx_key)m_engine->qnx_key(m_browser,0,*it,*it,0);
+
         m_downKeys.clear();
     }
 public slots:
     void systemMemoryWarning(bb::LowMemoryWarningLevel::Type level)
     {
         if(level<bb::LowMemoryWarningLevel::Clear || level>bb::LowMemoryWarningLevel::HighPriority)return;
-        printf("BB10_MEMORY navigator level=%d\n",int(level));fflush(stdout);
+
         m_engine->memoryWarning(int(level));
     }
     static void postTouchReplyWake(void* context)
@@ -892,7 +682,7 @@ public slots:
     {
         if(event->type()!=m_touchReplyWakeType)return QObject::event(event);
         m_touchReplyWakePosted.fetchAndStoreOrdered(0);
-        if((!m_touchReplyWakeRegistered && !m_frameWakeRegistered) || m_inEnginePump || !webInteractionAllowed())return true;
+        if(!m_frameWakeRegistered || m_inEnginePump || !webInteractionAllowed())return true;
         QScopedValueRollback<bool> restore(m_inEnginePump);
         m_inEnginePump=true;
         const long long deadline=monotonicMilliseconds()+2;
@@ -908,199 +698,9 @@ public slots:
             m_engine->setFrameWake(frame?postTouchReplyWake:0,frame?this:0);
             m_frameWakeRegistered=frame;
         }
-        active=active && m_touchReplyWakeEnabled && m_engine->setTouchReplyWake && m_engine->dispatchReady;
-        if(active==m_touchReplyWakeRegistered)return;
-        m_engine->setTouchReplyWake(active?postTouchReplyWake:0,active?this:0);
-        m_touchReplyWakeRegistered=active;
-        // A Down or its reply may already be pending when Qt crosses into
-        // a web contact. Dispatch it through the same bounded wake path.
-        if(active)postTouchReplyWake(this);
+
     }
-    void stopScrollLab()
-    {
-        if(m_scrollLabStart<0)return;
-        endTouchGesture("scroll-lab-interrupted",true);
-        resetScreenTouch();
-        m_scrollLabStart=-1;
-        m_scrollLabTimer->start(400);
-        puts("SCROLL_LAB interrupted");
-    }
-    void closeLabTick()
-    {
-        if(!applicationIsForeground() || !m_engine->closeLab)return;
-        if(QFile::remove("data/bb10-browser/menu-lab-open.once")){
-            navigateText(QString::fromLatin1("https://cn.bing.com/search?q=BlackBerry+Q10"));
-            return;
-        }
-        if(QFile::remove("data/bb10-browser/close-lab-open.once")){
-            navigateText(QString::fromLatin1("https://cn.bing.com/"));
-            return;
-        }
-        if(!m_browser)return;
-        // Exercise the same Cascades slots as the menu in an opt-in lab session.
-        if(m_shell && !m_shell->homeVisible() && qgetenv("BB10_RESEARCH_EPHEMERAL")=="1"){
-            if(QFile::remove("data/bb10-browser/zoom-in-test.once"))
-                QMetaObject::invokeMethod(m_shell,"increasePageZoom",Qt::DirectConnection);
-            if(QFile::remove("data/bb10-browser/zoom-reset-test.once"))
-                QMetaObject::invokeMethod(m_shell,"resetPageZoom",Qt::DirectConnection);
-        }
-        if(QFile::remove("data/bb10-browser/close-lab-targets.once")){
-            QFile html("data/bb10-browser/tap-targets-fixture.html");
-            if(html.open(QIODevice::ReadOnly) && html.size()<16384)
-                m_engine->load_html(m_browser,html.readAll().constData());
-            m_targetFixtureIndex=0;
-            return;
-        }
-        const QString fixtureTitle=QString::fromUtf8(m_engine->title(m_browser));
-        if(m_targetFixtureIndex>=0 && fixtureTitle.startsWith("TAP_FIXTURE|") && webInteractionAllowed()
-            && QByteArray(m_engine->uri(m_browser))=="about:blank"){
-            static const QPointF points[]={QPointF(90,105),QPointF(155,105),QPointF(201,105),
-                QPointF(217,105),QPointF(231,105),QPointF(292,105),QPointF(380,105),
-                QPointF(455,105),QPointF(530,105),QPointF(607,105)};
-            if(m_contact || !m_nativeContacts.isEmpty())return;
-            fprintf(stderr,"TAP_FIXTURE step=%d result=%s\n",m_targetFixtureIndex,qPrintable(fixtureTitle.left(200)));
-            if(m_targetFixtureIndex==int(sizeof(points)/sizeof(points[0]))){m_targetFixtureIndex=-1;return;}
-            dispatchScreenTouch(0,47,points[m_targetFixtureIndex++],monotonicMilliseconds());
-            QTimer::singleShot(60,this,SLOT(closeLabRelease()));
-            return;
-        }
-        const QUrl url(QString::fromUtf8(m_engine->uri(m_browser)));
-        const bool touchActionFixture=url.scheme()=="http" && url.host()=="169.254.0.2"
-            && url.port()==18743 && url.path()=="/" && fixtureTitle=="BB10 touch-action fixture";
-        const bool bingFixture=url.scheme()=="https" && url.host()=="cn.bing.com" && (url.path()=="/" || url.path()=="/search");
-        if((!touchActionFixture && !bingFixture) || !webInteractionAllowed())return;
-        if(bingFixture && QFile::remove("data/bb10-browser/close-lab-inspect.once"))m_engine->closeLab(m_browser);
-        if(m_contact || !m_nativeContacts.isEmpty())return;
-        if(QFile::remove("data/bb10-browser/menu-lab-pinch.once")){
-            m_labPinchStep=0;
-            closeLabPinchStep();
-            return;
-        }
-        if(touchActionFixture)return;
-        if(url.path()=="/search" && QFile::remove("data/bb10-browser/menu-lab-zoom.once"))
-            m_engine->magnify_at(m_browser,4.0,719,0);
-        QFile request("data/bb10-browser/menu-lab-point.once");
-        if(request.open(QIODevice::ReadOnly)){
-            const QList<QByteArray> axes=request.read(32).trimmed().split(' ');
-            request.close();
-            request.remove();
-            if(axes.size()!=2)return;
-            bool okX=false,okY=false;
-            const QPointF pos(axes[0].toInt(&okX),axes[1].toInt(&okY));
-            if(!okX || !okY || !QRectF(QPointF(0,0),m_frame.size()).contains(pos))return;
-            dispatchScreenTouch(0,47,pos,monotonicMilliseconds());
-            QTimer::singleShot(60,this,SLOT(closeLabRelease()));
-            return;
-        }
-        if(url.path()=="/search")return;
-        const bool near=QFile::remove("data/bb10-browser/close-lab-near.once");
-        if(!near && !QFile::remove("data/bb10-browser/close-lab-tap.once"))return;
-        const QPointF center=near?QPointF(683,34):QPointF(694,24);
-        fprintf(stderr,"CLOSE_HOST replay=%.0f/%.0f frame=%.0f/%.0f\n",center.x(),center.y(),m_frame.width(),m_frame.height());
-        if(!QRectF(QPointF(0,0),m_frame.size()).contains(center))return;
-        dispatchScreenTouch(0,47,center,monotonicMilliseconds());
-        QTimer::singleShot(60,this,SLOT(closeLabRelease()));
-    }
-    void closeLabPinchStep()
-    {
-        if(!m_closeLab || !applicationIsForeground() || m_labPinchStep<0)return;
-        // Two contacts pass through the same host arbitration as Screen events.
-        // The off-centre anchor also exercises scrolling after magnification.
-        static const struct {unsigned phase,id; int x,y;} events[]={
-            {0,47,688,7},{0,48,700,41},{1,47,682,5},{1,48,706,90},
-            {1,47,673,4},{1,48,709,205},{2,48,709,205},{2,47,673,4}};
-        const auto& e=events[m_labPinchStep++];
-        dispatchScreenTouch(e.phase,e.id,QPointF(e.x,e.y),monotonicMilliseconds());
-        if(m_labPinchStep<int(sizeof(events)/sizeof(events[0])))
-            QTimer::singleShot(45,this,SLOT(closeLabPinchStep()));
-        else m_labPinchStep=-1;
-    }
-    void closeLabRelease()
-    {
-        if(!m_closeLab || !m_nativeContacts.contains(47) || !applicationIsForeground())return;
-        const QPointF pos=m_nativeContacts.value(47);
-        dispatchScreenTouch(2,47,pos,monotonicMilliseconds());
-    }
-    void scrollLabTick()
-    {
-        const bool foreground=applicationIsForeground();
-        if(m_scrollLabStart<0 && foreground && QFile::remove("data/bb10-browser/scroll-lab-open.once")){
-            navigateText(QString::fromLatin1("https://www.baidu.com/"));
-            return;
-        }
-        const char* uri=m_browser?m_engine->uri(m_browser):0;
-        if(!foreground || !uri || !QByteArray(uri).startsWith("https://www.baidu.com/") || !webInteractionAllowed()){
-            stopScrollLab();
-            return;
-        }
-        const long long now=monotonicMilliseconds();
-        const unsigned commit=m_engine->commit_serial?m_engine->commit_serial(m_browser):0;
-        if(m_scrollLabStart<0){
-            if(m_contact || !m_nativeContacts.isEmpty() || !m_engine->scrollLab)return;
-            if(QFile::remove("data/bb10-browser/scroll-lab-frame-wake-on.once"))m_frameWakeEnabled=true;
-            if(QFile::remove("data/bb10-browser/scroll-lab-frame-wake-off.once"))m_frameWakeEnabled=false;
-            if(QFile::remove("data/bb10-browser/scroll-lab-touch-wake-on.once"))m_touchReplyWakeEnabled=true;
-            if(QFile::remove("data/bb10-browser/scroll-lab-touch-wake-off.once"))m_touchReplyWakeEnabled=false;
-            if(m_engine->setOrderedInlineIPC){
-                const bool enable=QFile::remove("data/bb10-browser/scroll-lab-inline-on.once");
-                const bool disable=QFile::remove("data/bb10-browser/scroll-lab-inline-off.once");
-                if(enable || disable){
-                    m_scrollLabInlineIPC=enable && !disable;
-                    m_engine->setOrderedInlineIPC(m_scrollLabInlineIPC);
-                }
-            }
-            bool align=QFile::remove("data/bb10-browser/scroll-lab-align.once");
-            if(align || QFile::remove("data/bb10-browser/scroll-lab-inspect.once"))
-                m_engine->scrollLab(m_browser,align);
-            if(!commit)return;
-            m_scrollLabDownFirst=QFile::remove("data/bb10-browser/scroll-lab-down-first.once");
-            if(!m_scrollLabDownFirst && !QFile::remove("data/bb10-browser/scroll-lab-drag.once"))return;
-            m_followFullDragBatch=QFile::exists("data/bb10-browser/scroll-lab-follow-batch.flag");
-            m_fullDragBatches=0;
-            m_scrollLabCommit=commit;
-            m_scrollLabStart=now;
-            m_scrollLabTimer->start(12);
-        }else if(commit!=m_scrollLabCommit){
-            stopScrollLab();
-            return;
-        }
-        const int elapsed=qMin<long long>(4000,now-m_scrollLabStart);
-        const unsigned phase=!elapsed?0:elapsed==4000?2:1;
-        const int x=qRound(m_frame.width()*.55);
-        const double travel=.45*qMin(elapsed,4000-elapsed)/2000.0;
-        const int y=qRound(m_frame.height()*(m_scrollLabDownFirst?.29+travel:.74-travel));
-        if(phase!=1){
-            char marker[160];
-            const int length=snprintf(marker,sizeof(marker),"SCROLL_LAB mark=%s us=%lld wake=%d inline=%d framewake=%d first=%s follow=%d saturated=%u\n",
-                phase==0?"start":"end",now*1000,m_touchReplyWakeEnabled,m_scrollLabInlineIPC,m_frameWakeEnabled,
-                m_scrollLabDownFirst?"down":"up",m_followFullDragBatch,m_fullDragBatches);
-            if(length>0 && length<(int)sizeof(marker))(void)write(STDOUT_FILENO,marker,length);
-        }
-        dispatchScreenTouch(phase,47,QPointF(x,y),now);
-        if(phase==2){
-            m_scrollLabStart=-1;
-            m_scrollLabTimer->start(400);
-            puts("SCROLL_LAB finished");
-        }
-    }
-    void memoryFixtureTick()
-    {
-        if(!m_shell || !applicationIsForeground())return;
-        if(QFile::remove("data/bb10-browser/memory-open-local.once"))
-            navigateText(QString::fromLatin1("http://127.0.0.1:18783/a"));
-        if(!m_browser)return;
-        if(QFile::remove("data/bb10-browser/memory-roles.once"))
-            m_engine->reportProcessRoles();
-        if(QFile::remove("data/bb10-browser/memory-warning.once")){
-            puts("BB10_MEMORY fixture synthetic high");
-            QMetaObject::invokeMethod(m_memoryInfo,"lowMemory",Qt::DirectConnection,
-                Q_ARG(bb::LowMemoryWarningLevel::Type,bb::LowMemoryWarningLevel::HighPriority));
-        }
-        if(QFile::remove("data/bb10-browser/memory-clear.once")){
-            QMetaObject::invokeMethod(m_memoryInfo,"lowMemory",Qt::DirectConnection,
-                Q_ARG(bb::LowMemoryWarningLevel::Type,bb::LowMemoryWarningLevel::Clear));
-        }
-    }
+
     /* Drops the "opens another app" notice, but only while it is still the
      * message on screen: a real load failure that replaced it must survive. */
     void clearBlockedNotice(){
@@ -1108,8 +708,7 @@ public slots:
         if(m_shell->errorMessage()==m_blockedNotice)m_shell->setErrorMessage(QString());
         m_blockedNotice.clear();
     }
-    void focusNativeSelfTest(){if(m_nativeTest && applicationIsForeground())m_nativeTest->requestFocus();}
-    void foregroundLost(){if(m_foregroundPerfStarted){puts("FAIL foreground lost during diagnostic");QCoreApplication::exit(12);}}
+
     void configureShellView()
     {
         if(m_engine->set_layout_zoom){
@@ -1117,7 +716,7 @@ public slots:
             if(m_engine->set_layout_zoom(m_browser,percent)){
                 m_pageZoomPercent=percent;
                 m_shell->setPageZoomPercent(percent);
-                if(m_closeLab)printf("PAGE_ZOOM restored layout percent=%d\n",percent);
+
             }
         }
         if(m_engine->set_error_pages)m_engine->set_error_pages(m_browser,1);
@@ -1129,13 +728,13 @@ public slots:
          * still go to that Cascades field. */
         const bool routeToPage=m_owner==OwnerWeb && !sessionWindowPending();
         if(m_engine->keyboard_route && m_engine->keyboard_route(m_browser,routeToPage?1:0)){
-            if(m_engine->screenTouch && qgetenv("BB10_RESEARCH_CASCADES_TOUCH")!="1"){
+            if(m_engine->screenTouch){
                 m_nativeTouchEnabled=true;
                 m_nativeTouchSince=monotonicMilliseconds();
                 m_engine->screenTouch(m_browser,consumeScreenTouch,this);
             }
             m_control->setForwardedInputTypes(routeToPage?webInputTypes():InputType::None);
-            printf("KEYBOARD route=screen forwarded=%d\n",(int)m_control->forwardedInputTypes());
+
         }else puts("KEYBOARD route unavailable; physical keys use the Cascades listener only");
         if(m_desktop && m_engine->set_desktop)m_engine->set_desktop(m_browser,1);
         syncShellCapabilities();
@@ -1151,19 +750,16 @@ public slots:
             if(m_sessionGeneration && m_shell && m_shell->homeVisible() && !m_restoreAfterAttach && m_pendingUri.isEmpty() && m_pendingHtml.isEmpty())return;
             QByteArray group=m_control->windowGroup().toUtf8(),id=m_control->windowId().toUtf8();
             if(group.isEmpty()||id.isEmpty())return;
-            const long long createStart=m_navigationTiming?monotonicMilliseconds():0;
-            // Some preview bootstraps set EPHEMERAL for their probes. In the
-            // ordinary browser the selected UI mode owns this choice.
-            m_browser=(m_shell && m_engine->createSession && (m_sessionGeneration || m_shell->incognito() || (!m_closeLab && !m_selftest)))
+
+            m_browser=(m_shell && m_engine->createSession)
                 ? m_engine->createSession(group.constData(),id.constData(),width,height,m_shell->incognito()?1:0)
                 : m_engine->create(group.constData(),id.constData(),width,height);
-            if(!m_browser){m_failed=true;puts("FAIL modern research host create");if(m_shell)m_shell->setErrorMessage(tr("The web engine failed to start"));if(m_selftest)QCoreApplication::exit(4);return;}
-            if(m_navigationTiming)printf("FIRST_VIEW create_ms=%lld\n",monotonicMilliseconds()-createStart);
-            puts("modern research host created; waiting for Screen attachment");
+            if(!m_browser){m_failed=true;puts("FAIL modern research host create");if(m_shell)m_shell->setErrorMessage(tr("The web engine failed to start"));return;}
+
             if(m_engine->drag_threshold)m_touchSlop=m_engine->drag_threshold(m_browser);
             /* Initial owner: the page, unless the shell starts on Home. The
              * routing itself is applied by the block below. */
-            m_owner=(m_shell && m_shell->homeVisible())?OwnerBackground:OwnerWeb;m_ownerReason="created";
+            m_owner=(m_shell && m_shell->homeVisible())?OwnerBackground:OwnerWeb;
             if(m_shell){
                 if(m_sessionGeneration && !m_engine->prepareWindow(m_browser,width,height)){
                     m_engine->destroy(m_browser);m_browser=0;m_failed=true;
@@ -1173,81 +769,12 @@ public slots:
                 if(m_sessionGeneration){
                     applyInputRouting();
                     dispatchAttachedSession();
-                }else if(qgetenv("BB10_RESEARCH_JS_BENCH")=="1")m_engine->load_html(m_browser,"<!doctype html><html><head><title>JSBENCH WAIT</title></head><body style='background:#1680d0'><script>(function(){var t0=Date.now(),h=2166136261>>>0,i,j,x;for(i=0;i<12000000;i++){h^=(i&255);h=Math.imul(h,16777619)>>>0;x=(h^(h>>>13))>>>0;h=(x+Math.imul(x,2246822519))>>>0;}var ms=Date.now()-t0;document.title='JSBENCH:ms='+ms+',hash='+h+',imul='+(typeof Math.imul)+',wasm='+(typeof WebAssembly);})()</script></body></html>");
-                else if(qgetenv("BB10_RESEARCH_WASM_TEST")=="1")m_engine->load_html(m_browser,"<!doctype html><html><head><title>WASMTEST WAIT</title></head><body style='background:#1680d0'><script>(function(){var enc=typeof TextEncoder!=='undefined'?new TextEncoder():null,valid='no';try{if(typeof WebAssembly!=='undefined'&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0])))valid='yes';}catch(e){valid='err:'+e.message;}var base='worker='+typeof Worker+',wasm='+typeof WebAssembly+',wasmmodule='+valid+',textencoder='+typeof TextEncoder+',encodeinto='+(enc?typeof enc.encodeInto:'none')+',text='+typeof TextDecoder+',moduleworker=wait';document.title='WASMTEST:'+base;try{var worker=new Worker(URL.createObjectURL(new Blob(['postMessage(\\\"ok\\\")'],{type:'text/javascript'})),{type:'module'});worker.onmessage=function(){document.title='WASMTEST:'+base.replace('moduleworker=wait','moduleworker=ok');};worker.onerror=function(e){document.title='WASMTEST:'+base.replace('moduleworker=wait','moduleworker=error:'+e.message);};}catch(e){document.title='WASMTEST:'+base.replace('moduleworker=wait','moduleworker=throw:'+e.message);}setTimeout(function(){if(document.title.indexOf('moduleworker=wait')>=0)document.title='WASMTEST:'+base.replace('moduleworker=wait','moduleworker=timeout');},3000);})()</script></body></html>");
+                }
+
                 else if(!m_pendingUri.isEmpty()){QByteArray uri=m_pendingUri;m_pendingUri.clear();m_engine->load(m_browser,uri.constData());}
                 else if(!m_pendingHtml.isEmpty()){QByteArray html=m_pendingHtml;m_pendingHtml.clear();m_engine->load_html(m_browser,html.constData());}
-            }else if(m_idleTest)m_engine->load_html(m_browser,"<!doctype html><html><head><title>IDLE READY</title></head><body style='background:#1680d0'>Idle CPU timing</body></html>");
-            else if(m_perfTest)m_engine->load_html(m_browser,qgetenv("BB10_RESEARCH_FOREGROUND_TEST")=="1"?"<!doctype html><title>PERF WAIT</title><p>Waiting for foreground performance test</p>":scrollFixture);
-            else if(m_modeTest)m_engine->load(m_browser,"data:text/html,%3C!doctype%20html%3E%3Chtml%3E%3Chead%3E%3Cmeta%20name%3D'viewport'%20content%3D'width%3Ddevice-width%2Cinitial-scale%3D1'%3E%3Ctitle%3EMODE%20WAIT%3C%2Ftitle%3E%3C%2Fhead%3E%3Cbody%20style%3D'background%3Argb(1%2C120%2C240)'%3E%3Cscript%3Efunction%20report()%7Bdocument.title%3D(navigator.userAgent.indexOf('iPhone')%3E%3D0%3F'MOBILE%3A'%3Anavigator.userAgent.indexOf('Macintosh')%3E%3D0%3F'DESKTOP%3A'%3A'OTHER%3A')%2BinnerWidth%7Dwindow.addEventListener('resize'%2Creport)%3Breport()%3C%2Fscript%3E%3C%2Fbody%3E%3C%2Fhtml%3E");
-            else if(m_asyncTest && qgetenv("BB10_RESEARCH_IME_STYLE_FIXTURE")=="1")m_engine->load_html(m_browser,"<!doctype html><html><head><title>ASYNC READY</title><meta name='viewport' content='width=device-width,initial-scale=1'></head><body><input id='target' style='width:200px;height:100px'><script>var t=document.getElementById('target'),n=0;t.addEventListener('focus',function(){document.title='ASYNC FOCUS'});t.addEventListener('compositionupdate',function(){++n;setTimeout(function(){document.title='STYLE '+n},50)});</script></body></html>");
-            else if(m_asyncTest && qgetenv("BB10_RESEARCH_CURSOR_FIXTURE")=="1")m_engine->load_html(m_browser,"<!doctype html><html><head><title>ASYNC READY</title><meta name='viewport' content='width=device-width,initial-scale=1'></head><body><input id='target' style='width:200px;height:100px'><script>var t=document.getElementById('target');t.addEventListener('focus',function(){document.title='ASYNC FOCUS'});t.addEventListener('compositionupdate',function(){setTimeout(function(){document.title='CURSOR '+t.selectionStart},50)});</script></body></html>");
-            else if(m_asyncTest)m_engine->load_html(m_browser,"<!doctype html><html><head><title>ASYNC READY</title><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;background:rgb(1,120,240)'><input id='target' style='width:200px;height:100px'><script>var t=document.getElementById('target'),saw=false,ready=false;t.addEventListener('focus',function(){document.title='ASYNC FOCUS'});t.addEventListener('compositionupdate',function(e){if(e.data==='A\\ud83d\\ude00')saw=true;if(e.data==='warmup')document.title='ASYNC WARM'});t.addEventListener('input',function(){if(t.value==='\\u4e2d'&&saw){ready=true;document.title='ASYNC PASS'}else if(ready)document.title='NATIVE INPUT OBSERVED'});</script></body></html>");
-            else if(m_focusProbe && qgetenv("BB10_RESEARCH_KEY_SELFTEST")=="1"){
-                QByteArray fixture(qgetenv("BB10_RESEARCH_IME_IDENTITY_TRACE")=="1"?identityTraceFixture:keySelfTestFixture);
-                // Controlled comparison with an empty native TextField. The
-                // fixed-text mutation IPC will reject this field by design.
-                if(qgetenv("BB10_RESEARCH_IME_EMPTY_COMPARISON")=="1" && qgetenv("BB10_RESEARCH_IME_IDENTITY_TRACE")=="1")
-                    fixture.replace("<input id='b' value='test'>","<input id='b' value=''>");
-                if(qgetenv("BB10_RESEARCH_IME_REGION_NATIVE")=="1")
-                    fixture.replace("</body>","<script>b.addEventListener('input',function(){if(b.value==='Testha ')document.title='REGION NATIVE PASS'})</script></body>");
-                if(qgetenv("BB10_RESEARCH_IME_COMPOSITION_FIXTURE")=="1")
-                    fixture.replace("</body>","<script>b.addEventListener('input',function(){if(document.title==='REGION NATIVE PASS'&&b.value==='Testha')document.title='REGION DELETE PASS';else if(document.title==='REGION DELETE PASS'&&b.value==='Testhab')document.title='REGION FOLLOWUP PASS'})</script></body>");
-                if(qgetenv("BB10_RESEARCH_IME_ASCII_REGION_FIXTURE")=="1"){
-                    fixture.replace("<title>IDENTITY TRACE</title>","<title>ASCII REGION TRACE</title>");
-                    fixture.replace("<input id='b' value='test'>","<input id='b' value='pre test post'>");
-                    fixture.replace("if(e===b)e.setSelectionRange(4,4)","if(e===b)e.setSelectionRange(8,8)");
-                    fixture.replace("</body>","<script>b.addEventListener('input',function(){if(document.title==='ASCII REGION TRACE'&&b.value.toLowerCase()==='pre testha post')document.title='ASCII REGION PASS'})</script></body>");
-                }
-                if(qgetenv("BB10_RESEARCH_IME_SCALAR_REGION_FIXTURE")=="1"){
-                    if(qgetenv("BB10_RESEARCH_IME_GENERIC_SCALAR_REGION_FIXTURE")=="1"){
-                        fixture.replace("<title>IDENTITY TRACE</title>","<title>SCALAR REGION GENERIC TRACE</title>");
-                        fixture.replace("<input id='b' value='test'>","<input id='b' value='A&#x1F600;test&#x54C8;B'>");
-                        fixture.replace("if(e===b)e.setSelectionRange(4,4)","if(e===b)e.setSelectionRange(7,7)");
-                        /* The generic-region fixture studies input continuity,
-                           not the separate delayed A/B focus exercise. */
-                        fixture.replace("started=false;function inspect()","started=true;function inspect()");
-                        fixture.replace("b.addEventListener('focus',start)","var seeded=false;b.addEventListener('focus',function(){if(!seeded){seeded=true;setTimeout(function(){if(document.activeElement===b)b.setSelectionRange(7,7)},100)}})");
-                        fixture.replace("</body>","<script>b.addEventListener('input',function(){if(document.title==='SCALAR REGION GENERIC TRACE'&&b.value.toLowerCase()==='a\\ud83d\\ude00testha\\u54c8b')document.title='SCALAR REGION GENERIC PASS'})</script></body>");
-                    }else if(qgetenv("BB10_RESEARCH_IME_GENERIC_SCALAR_DELETE_FIXTURE")=="1"){
-                        fixture.replace("<title>IDENTITY TRACE</title>","<title>SCALAR DELETE TRACE</title>");
-                        fixture.replace("<input id='b' value='test'>","<input id='b' value='A&#x1F600;&#x54C8;B'>");
-                        fixture.replace("if(e===b)e.setSelectionRange(4,4)","if(e===b)e.setSelectionRange(3,3)");
-                        fixture.replace("</body>","<script>b.addEventListener('input',function(){if(document.title==='SCALAR DELETE TRACE'&&b.value==='A\\u54c8B'&&b.selectionStart===1&&b.selectionEnd===1)document.title='SCALAR DELETE PASS';else if(document.title==='SCALAR DELETE PASS'&&b.value==='\\u54c8B'&&b.selectionStart===0&&b.selectionEnd===0)document.title='SCALAR DELETE SECOND PASS'})</script></body>");
-                    }else if(qgetenv("BB10_RESEARCH_IME_PINYIN_FIXTURE")=="1"){
-                        fixture.replace("<title>IDENTITY TRACE</title>","<title>PINYIN TRACE</title>");
-                        fixture.replace("<input id='b' value='test'>","<input id='b' value='&#x1F600;'>");
-                        fixture.replace("if(e===b)e.setSelectionRange(4,4)","if(e===b)e.setSelectionRange(2,2)");
-                        fixture.replace("</body>","<script>b.addEventListener('input',function(){if(document.title==='PINYIN TRACE'&&b.value==='\\ud83d\\ude00\\u54c8')document.title='PINYIN PASS';else if(document.title==='PINYIN PASS'&&b.value==='\\ud83d\\ude00')document.title='PINYIN DELETE PASS';else if(document.title==='PINYIN PASS'&&b.value==='\\ud83d\\ude00\\u54c8\\u54c8')document.title='PINYIN DOUBLE PASS';else if(document.title==='PINYIN DELETE PASS'&&b.value==='\\ud83d\\ude00\\u54c8')document.title='PINYIN REPEAT PASS';else if(document.title==='PINYIN DELETE PASS'&&b.value==='')document.title='PINYIN EMPTY PASS'})</script></body>");
-                    }else{
-                        fixture.replace("<title>IDENTITY TRACE</title>","<title>SCALAR REGION TRACE</title>");
-                        fixture.replace("<input id='b' value='test'>","<input id='b' value='&#x1F600;test'>");
-                        fixture.replace("if(e===b)e.setSelectionRange(4,4)","if(e===b)e.setSelectionRange(6,6)");
-                        fixture.replace("</body>","<script>b.addEventListener('input',function(){if(document.title==='SCALAR REGION TRACE'&&b.value.toLowerCase()==='\\ud83d\\ude00testha')document.title='SCALAR REGION PASS'})</script></body>");
-                    }
-                }
-                if(qgetenv("BB10_RESEARCH_IME_ATOMIC_REENTRANT")=="1")
-                    fixture.replace("</body>","<script>document.getElementById('b').addEventListener('input',function(){document.getElementById('a').focus()})</script></body>");
-                if(qgetenv("BB10_RESEARCH_IME_POST_KEYDOWN_FOCUS_FAULT")=="1")
-                    fixture.replace("</body>","<script>b.addEventListener('keydown',function(){a.focus()})</script></body>");
-                if(qgetenv("BB10_RESEARCH_IME_PREEDIT_DELAY")=="1")
-                    fixture.replace("</body>","<script>b.addEventListener('keydown',function(){var end=Date.now()+1500;while(Date.now()<end){}})</script></body>");
-                if(qgetenv("BB10_RESEARCH_IME_CAUSAL_DELETE")=="1"){
-                    fixture.replace("step(a,'A2')},2800)","step(a,'A2')},11000)");
-                    fixture.replace("a.setSelectionRange(2,2);inspect()},3400)","a.setSelectionRange(2,2);inspect()},11600)");
-                }
-                if(qgetenv("BB10_RESEARCH_IME_COMPOSITION_FIXTURE")=="1"){
-                    fixture.replace("step(a,'A2')},11000)","step(a,'A2')},22000)");
-                    fixture.replace("a.setSelectionRange(2,2);inspect()},11600)","a.setSelectionRange(2,2);inspect()},22600)");
-                }
-                if(m_exitRecoveryPhase==0)m_exitRecoveryHtml=fixture;
-                m_engine->load_html(m_browser,fixture.constData());
             }
-            else if(m_focusProbe)m_engine->load_html(m_browser,"<!doctype html><html><head><title>FOCUS READY</title><meta name='viewport' content='width=device-width,initial-scale=1'></head><body><p>点输入框，输入测试字母并按回车</p><form onsubmit=\"document.title='FORM SUBMITTED';document.getElementById('status').textContent='表单已提交';return false\"><input style='width:90%;height:70px' onfocus=\"document.title='INPUT FOCUS'\"><button type='submit'>提交</button></form><p id='status'></p></body></html>");
-            else if(m_tapTest && qgetenv("BB10_RESEARCH_REPEAT_TAP")=="1")m_engine->load_html(m_browser,"<!doctype html><html><head><title>TAP READY</title><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;background:rgb(1,120,240)'><script>var n=0</script><a href='#clicked' style='display:block;width:200px;height:100px' onclick=\"document.title='LINK CLICK '+(++n);this.href='#clicked'+n\">link</a><form onsubmit=\"document.title='FORM SUBMITTED';return false\"><input style='position:absolute;top:130px;width:200px;height:100px' onfocus=\"document.title='INPUT FOCUS'\" oninput=\"document.title=this.value?'INPUT '+this.value:'INPUT EMPTY'\"><button type='submit' style='position:absolute;left:-9999px'>submit</button></form></body></html>");
-            else if(m_tapTest)m_engine->load_html(m_browser,"<!doctype html><html><head><title>TAP READY</title><meta name='viewport' content='width=device-width,initial-scale=1'></head><body style='margin:0;background:rgb(1,120,240)'><a href='#clicked' style='display:block;width:200px;height:100px' onclick=\"document.title='LINK CLICK'\">link</a><form onsubmit=\"document.title='FORM SUBMITTED';return false\"><input style='position:absolute;top:130px;width:200px;height:100px' onfocus=\"document.title='INPUT FOCUS'\" oninput=\"document.title=this.value?'INPUT '+this.value:'INPUT EMPTY'\"><button type='submit' style='position:absolute;left:-9999px'>submit</button></form></body></html>");
-            else if(m_selftest)m_engine->load_html(m_browser,"<!doctype html><html><head><title>CASCADE HOST OK</title><meta name='viewport' content='width=device-width, initial-scale=1'></head><body style='margin:0;background:rgb(1,120,240)'><input style='width:200px;height:100px' ontouchend=\"this.focus();document.title='HOST FOCUS'\" oninput=\"document.title='HOST KEY '+this.value\"></body></html>");
-            else m_engine->load_html(m_browser,"<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>WebKit 预览</title><style>body{margin:16px;background:#101b27;color:#eef6fc;font:16px sans-serif}p{line-height:1.5;color:#becbd4}.tiles{display:flex;flex-wrap:wrap;gap:8px}a{box-sizing:border-box;width:31%;min-height:100px;padding:14px 8px;background:#263b4d;color:white;text-decoration:none;overflow-wrap:anywhere}small{color:#f6cd82}</style></head><body><h3>WebKit 预览</h3><p><small>实验版本，请勿登录账户或输入敏感信息。</small></p><div class='tiles'><a href='https://example.com/'>Example<br>example.com</a><a href='https://www.baidu.com/'>百度<br>baidu.com</a></div><p>在下方输入网址并点击“打开”。</p></body></html>");
+
         } else m_engine->resize(m_browser,width,height);
     }
     bool sessionWindowPending() const {
@@ -1267,7 +794,7 @@ public slots:
     void attached(screen_window_t window,const QString& group,const QString& id){
         if(!window || group!=m_control->windowGroup() || id!=m_control->windowId())return;
         m_sessionWindow=window;
-        m_attached=true;if(m_shell)printf("SHELL_TRACE attachment browser=%d home=%d bound=%d\n",!!m_browser,m_shell->homeVisible(),m_control->isBoundToWindow());if(m_browser && (!m_shell || !m_shell->homeVisible()) && !m_engine->visible(m_browser,1))puts("FAIL showing research child window");
+        m_attached=true;if(m_browser && (!m_shell || !m_shell->homeVisible()) && !m_engine->visible(m_browser,1))puts("FAIL showing research child window");
         if(m_sessionGeneration)QTimer::singleShot(0,this,SLOT(sessionWindowBound()));
     }
     void sessionWindowBound(){
@@ -1298,7 +825,7 @@ public slots:
     }
     void refreshEngineReaders()
     {
-        BB10LoopScope profile("host_refresh_fds");
+
         int fds[64];
         const int count=m_browser && needsResponsiveDispatch() && m_engine->pollFds
             ? m_engine->pollFds(m_browser,fds,64) : 0;
@@ -1334,7 +861,7 @@ public slots:
     }
     void pumpEngine()
     {
-        BB10LoopScope profile("host_pump_engine");
+
         if(m_inEnginePump)return;
         if(!m_browser){
             // Finish GLib disposal while the new profile is still on Home.
@@ -1354,15 +881,11 @@ public slots:
                 return;
             }
         }
-        // A full batch can exhaust the iteration limit before the time budget.
-        // Yield to Qt, then resume ready work without waiting for the poll tick.
-        const bool labDrag=m_scrollLabStart>=0 && m_contact && m_touchMoved;
-        if(labDrag)++m_fullDragBatches;
-        if(m_pageGripSide>=0 || (labDrag && m_followFullDragBatch))scheduleEnginePump();
+
+        if(m_pageGripSide>=0)scheduleEnginePump();
     }
     void pump(){
-        BB10LoopScope profile("host_tick");
-        if(m_focusProbe && access("/var/tmp/bb10-focus-trace-20261103/stop",F_OK)==0){QCoreApplication::quit();return;}
+
         if((m_contact || !m_nativeContacts.isEmpty()) && monotonicMilliseconds()-m_contactLastActivity>8000){
             endTouchGesture("timeout");
             if(m_fccExitOnRelease){
@@ -1370,95 +893,20 @@ public slots:
                 if(webInteractionAllowed() && !m_control->isFocused())m_control->requestFocus();
             }
         }
-        QByteArray forwardOn=touchIsolationPath("keyboard-forward-on"),forwardOff=touchIsolationPath("keyboard-forward-off");
-        if(!forwardOn.isEmpty() && m_browser && applicationIsForeground() && access(forwardOn.constData(),F_OK)==0 && unlink(forwardOn.constData())==0){
-            bool routeRequested=qgetenv("BB10_RESEARCH_SCREEN_KEY_ROUTE")=="1";
-            if(routeRequested && (!m_engine->screen_route || !m_engine->screen_route(m_browser,1)))puts("TOUCH_ISOLATION keyboard-route-failed");
-            else {m_altExperimentDown=false;m_control->setForwardedInputTypes(InputType::Keyboard);printf("TOUCH_ISOLATION keyboard-forward=%d\n",m_control->forwardedInputTypes());}
-        }
-        if(!forwardOff.isEmpty() && m_browser && applicationIsForeground() && access(forwardOff.constData(),F_OK)==0 && unlink(forwardOff.constData())==0){
-            m_control->setForwardedInputTypes(InputType::None);if(m_engine->screen_route)m_engine->screen_route(m_browser,0);m_altExperimentDown=false;printf("TOUCH_ISOLATION keyboard-forward=%d\n",m_control->forwardedInputTypes());
-        }
-        QByteArray isolated=touchIsolationPath("touch-isolation-engine");
-        if(!isolated.isEmpty() && m_browser && m_control->isFocused() && !m_contact && applicationIsForeground() && access(isolated.constData(),F_OK)==0 && unlink(isolated.constData())==0){
-            unsigned sequence=++m_sequence;puts("TOUCH_ISOLATION engine-only");
-            m_engine->touch(m_browser,0,sequence,360,100);m_engine->touch(m_browser,2,sequence,360,100);
-        }
-        if(m_foregroundPerfStarted && qgetenv("BB10_RESEARCH_FOREGROUND_TEST")=="1" && !applicationIsForeground()){puts("FAIL foreground lost during diagnostic");QCoreApplication::exit(12);return;}
+
         if(!m_browser && !m_failed)layoutChanged(m_frame);
-        { BB10LoopScope step("host_restore_ime"); restoreFccIme(); }
+        {  restoreFccIme(); }
         pumpEngine();
         refreshEngineReaders();
         {
-            BB10LoopScope step("host_selection_and_dialogs");
+
             updatePinchHandoff();
-            syncScriptDialog();syncOptionMenu();traceSelectionGeometry();syncNewWindowRequest();
+            syncScriptDialog();syncOptionMenu();syncNewWindowRequest();
             pageWordPump();
             fccPump();
             confirmEditorPaste();
         }
-        if(m_scrollFixturePending && m_browser && m_shell && applicationIsForeground()){
-            m_scrollFixturePending=false;
-            navigateText(QString::fromLatin1("http://127.0.0.1:18770/"));
-        }
-        if(m_dialogFixturePending && m_shell && (applicationIsForeground()||m_fccBridgeSelftest)){
-            m_dialogFixturePending=false;openDialogFixture();
-        }
-        fccRunBridgeSelftest();
-        if(m_browser && m_exitRecoveryPhase==0 && m_engine->failed(m_browser)){
-            /* Only the explicit isolated fault fixture does this. A newly
-             * launched child must not repeat the deliberate process exit. */
-            unsetenv("BB10_RESEARCH_IME_PROCESS_EXIT_FAULT");
-            m_exitRecoveryPhase=1;m_exitRecoveryDeadline=monotonicMilliseconds()+30000;
-            if(m_exitRecoveryHtml.isEmpty()){
-                puts("IME_EXIT_RECOVERY fixed fixture missing");m_exitRecoveryPhase=-1;
-            }else{
-                /* load_html deliberately has hidden history in WebKit, so
-                 * reload() cannot restore this particular diagnostic page. */
-                puts("IME_EXIT_RECOVERY fixed HTML reissued after termination");
-                m_engine->load_html(m_browser,m_exitRecoveryHtml.constData());
-            }
-        }else if(m_browser && m_exitRecoveryPhase==1){
-            if(monotonicMilliseconds()>m_exitRecoveryDeadline){puts("IME_EXIT_RECOVERY fixed HTML timeout");m_exitRecoveryPhase=-1;}
-            else if(m_engine->finished(m_browser) && !m_engine->failed(m_browser)){
-                puts("IME_EXIT_RECOVERY fixed HTML finished; input remains unverified");m_exitRecoveryPhase=2;
-            }
-        }
-        if(m_browser && m_exitDriverPhase>=0){
-            long long now=monotonicMilliseconds();
-            if((m_exitDriverPhase==0 || m_exitDriverPhase==2) && (m_exitDriverPhase==0 || m_exitRecoveryPhase==2) && applicationIsForeground() && m_attached && m_engine->finished(m_browser) && !m_engine->failed(m_browser) && m_frame.width()>360 && m_frame.height()>130){
-                /* Fixed local identity fixture only: this exercises the host
-                 * adapter, not Screen's physical-key delivery. */
-                TouchEvent down(TouchType::Down,360,130,360,130,360,130,m_control),up(TouchType::Up,360,130,360,130,360,130,m_control);
-                touched(&down);touched(&up);m_exitDriverDeadline=now+2000;++m_exitDriverPhase;
-                puts("IME_EXIT_AUTODRIVE fixed-field tap sent; focus not yet proven");
-            }else if((m_exitDriverPhase==1 || m_exitDriverPhase==3) && now>=m_exitDriverDeadline){
-                if(!applicationIsForeground() || !m_control->isFocused()){
-                    puts("IME_EXIT_AUTODRIVE stopped: foreground or focus missing");m_exitDriverPhase=-1;
-                }else{
-                    int down=m_engine->physical_key_fixture(m_browser,1,'h','h',0,0);
-                    int up=down?m_engine->physical_key_fixture(m_browser,0,'h','h',0,0):0;
-                    printf("IME_EXIT_AUTODRIVE key stage=%d down=%d up=%d; editor result unverified\n",m_exitDriverPhase,down,up);
-                    if(!down || !up)m_exitDriverPhase=-1;
-                    else if(m_exitDriverPhase==1){m_exitDriverPhase=2;m_exitDriverDeadline=now+20000;}
-                    else {m_exitDriverPhase=4;m_exitDriverDeadline=now+1500;}
-                }
-            }else if(m_exitDriverPhase>=4 && m_exitDriverPhase<=6 && now>=m_exitDriverDeadline){
-                if(!applicationIsForeground() || !m_control->isFocused()){
-                    puts("IME_EXIT_AUTODRIVE stopped: followup foreground or focus missing");m_exitDriverPhase=-1;
-                }else{
-                    unsigned cap=m_exitDriverPhase==4?'a':m_exitDriverPhase==5?' ':0xf008;
-                    unsigned sym=m_exitDriverPhase==6?8:cap;
-                    int down=m_engine->physical_key_fixture(m_browser,1,cap,sym,0,0);
-                    int up=down?m_engine->physical_key_fixture(m_browser,0,cap,sym,0,0):0;
-                    printf("IME_EXIT_AUTODRIVE followup stage=%d down=%d up=%d; editor result unverified\n",m_exitDriverPhase,down,up);
-                    if(!down || !up || m_exitDriverPhase==6)m_exitDriverPhase=-1;
-                    else {++m_exitDriverPhase;m_exitDriverDeadline=now+1500;}
-                }
-            }else if(m_exitDriverPhase==2 && now>m_exitDriverDeadline && m_exitRecoveryPhase!=2){
-                puts("IME_EXIT_AUTODRIVE stopped: recovery not observed");m_exitDriverPhase=-1;
-            }
-        }
+
         if(m_shell && m_shell->initialLoadVisible()){
             if(m_failed || m_shell->homeVisible()){
                 m_shell->hideInitialLoad();
@@ -1471,23 +919,16 @@ public slots:
                 if((commit && frames>m_framesBeforeInitialCommit) || m_engine->finished(m_browser) || m_engine->failed(m_browser)){
                     m_shell->hideInitialLoad();
 
-                    if(m_navigationTiming)printf("FIRST_PAGE_REVEAL time_ms=%lld frames=%u commit=%u\n",monotonicMilliseconds(),frames,commit);
                 }
             }
         }
         if(m_shell && m_browser)syncShellCapabilities();
-        if(m_shellHistoryPhase>=0)pumpShellHistoryTest();
+
         publishHomeThumbnail();
         if(m_shell && m_browser && !m_shell->homeVisible() && m_engine->loading && m_engine->failed && m_engine->uri){
             bool loading=m_engine->loading(m_browser) || (!m_engine->finished(m_browser) && !m_engine->failed(m_browser));
             m_shell->setLoading(loading);
-            /* Load timing for real-site measurements; the address itself is
-             * not logged, only its host name. */
-            if(loading && !m_wasLoading)m_loadStart=monotonicMilliseconds();
-            else if(!loading && m_wasLoading){
-                const char* finishedUri=m_engine->uri(m_browser);
-                if(!m_shell->incognito())printf("LOAD_DONE ms=%lld failed=%d host=%s\n",monotonicMilliseconds()-m_loadStart,m_engine->failed(m_browser),QUrl(QString::fromUtf8(finishedUri?finishedUri:"")).host().toUtf8().constData());
-            }
+
             // A cached load can start and finish between two host polls. Use the
             // committed document serial to record it exactly once.
             if(!loading && m_engine->finished(m_browser) && !m_engine->failed(m_browser) && m_engine->commit_serial){
@@ -1520,227 +961,9 @@ public slots:
                    m_engine->commit_serial(m_browser)!=m_thumbnailCommit)captureHomeThumbnail(QUrl(address));
             }
         }
-        if(m_shell && m_browser && !m_shell->homeVisible() && m_engine->frames(m_browser) && !m_shellFrameReported){m_shellFrameReported=true;printf("SHELL_TRACE frame attached=%d bound=%d finished=%d frames=%u\n",m_attached,m_control->isBoundToWindow(),m_engine->finished(m_browser),m_engine->frames(m_browser));}
-        if(m_focusProbe && m_browser){const char* t=m_engine->title(m_browser);
-            static bool reportedRegionNative=false;
-            static bool reportedSequencedDelete=false;
-            static bool reportedFollowupRegion=false;
-            static bool reportedASCIIRegion=false;
-            static bool reportedScalarRegion=false;
-            static bool reportedPinyin=false;
-            static bool reportedPinyinDelete=false;
-            static bool reportedPinyinDouble=false;
-            static bool reportedPinyinRepeat=false;
-            static bool reportedPinyinEmpty=false;
-            static bool reportedScalarDelete=false;
-            static bool reportedScalarDeleteSecond=false;
-            static bool reportedScalarRegionGeneric=false;
-            if(qgetenv("BB10_RESEARCH_IME_REGION_NATIVE")=="1" && !reportedRegionNative && t && !strcmp(t,"REGION NATIVE PASS")){reportedRegionNative=true;reportFixtureMarker("IMF_REGION_NATIVE_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_COMPOSITION_FIXTURE")=="1" && !reportedSequencedDelete && t && !strcmp(t,"REGION DELETE PASS")){reportedSequencedDelete=true;reportFixtureMarker("IMF_SEQUENCED_DELETE_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_COMPOSITION_FIXTURE")=="1" && !reportedFollowupRegion && t && !strcmp(t,"REGION FOLLOWUP PASS")){reportedFollowupRegion=true;reportFixtureMarker("IMF_FOLLOWUP_REGION_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_ASCII_REGION_FIXTURE")=="1" && !reportedASCIIRegion && t && !strcmp(t,"ASCII REGION PASS")){reportedASCIIRegion=true;reportFixtureMarker("IMF_ASCII_REGION_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_SCALAR_REGION_FIXTURE")=="1" && !reportedScalarRegion && t && !strcmp(t,"SCALAR REGION PASS")){reportedScalarRegion=true;reportFixtureMarker("IMF_SCALAR_REGION_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_PINYIN_FIXTURE")=="1" && !reportedPinyin && t && !strcmp(t,"PINYIN PASS")){reportedPinyin=true;reportFixtureMarker("IMF_PINYIN_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_PINYIN_FIXTURE")=="1" && !reportedPinyinDelete && t && !strcmp(t,"PINYIN DELETE PASS")){reportedPinyinDelete=true;reportFixtureMarker("IMF_PINYIN_DELETE_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_PINYIN_FIXTURE")=="1" && !reportedPinyinDouble && t && !strcmp(t,"PINYIN DOUBLE PASS")){reportedPinyinDouble=true;reportFixtureMarker("IMF_PINYIN_DOUBLE_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_PINYIN_FIXTURE")=="1" && !reportedPinyinRepeat && t && !strcmp(t,"PINYIN REPEAT PASS")){reportedPinyinRepeat=true;reportFixtureMarker("IMF_PINYIN_REPEAT_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_PINYIN_FIXTURE")=="1" && !reportedPinyinEmpty && t && !strcmp(t,"PINYIN EMPTY PASS")){reportedPinyinEmpty=true;reportFixtureMarker("IMF_PINYIN_EMPTY_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_GENERIC_SCALAR_DELETE_FIXTURE")=="1" && !reportedScalarDelete && t && !strcmp(t,"SCALAR DELETE PASS")){reportedScalarDelete=true;reportFixtureMarker("IMF_SCALAR_DELETE_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_GENERIC_SCALAR_DELETE_FIXTURE")=="1" && !reportedScalarDeleteSecond && t && !strcmp(t,"SCALAR DELETE SECOND PASS")){reportedScalarDeleteSecond=true;reportFixtureMarker("IMF_SCALAR_DELETE_SECOND_DOM_PASS\n");}
-            if(qgetenv("BB10_RESEARCH_IME_GENERIC_SCALAR_REGION_FIXTURE")=="1" && !reportedScalarRegionGeneric && t && !strcmp(t,"SCALAR REGION GENERIC PASS")){reportedScalarRegionGeneric=true;reportFixtureMarker("IMF_SCALAR_REGION_GENERIC_DOM_PASS\n");}
-            if(!m_focusObserved && t && !strcmp(t,"INPUT FOCUS")){m_focusObserved=true;puts("TRACE web form focused");}
-            if(!m_submitObserved && t && !strcmp(t,"FORM SUBMITTED")){m_submitObserved=true;printf("TRACE web form submitted view_focused=%d address_focused=%d\n",m_control->isFocused(),m_address->isFocused());}
-            if(qgetenv("BB10_RESEARCH_IMF_ALT_EXPERIMENT")=="1" && m_engine->native_key_callbacks && m_engine->native_key_match){
-                unsigned count=m_engine->native_key_callbacks(m_browser);if(count!=m_altCallbackCount){m_altCallbackCount=count;printf("TRACE IMF ALT callbacks=%u match_mask=%u\n",count,m_engine->native_key_match(m_browser));}
-            }
-        }
-        if(m_selftest && m_browser && m_testPhase==3 && qgetenv("BB10_RESEARCH_EXPECT_TLS_REJECT")=="1" && (m_engine->tls_errors(m_browser)&1u)){
-            puts("PASS sandbox rejected public HTTPS with unrelated CA");finishTest();return;
-        }
-        if(qgetenv("BB10_RESEARCH_JS_BENCH")=="1" && m_browser && m_attached && m_control->isBoundToWindow() && m_engine->finished(m_browser) && m_engine->frames(m_browser)){
-            const char* title=m_engine->title(m_browser);
-            if(title && !strncmp(title,"JSBENCH:",8)){
-                printf("JSBENCH %s\n",title+8);finishTest();return;
-            }
-        }
-        if(qgetenv("BB10_RESEARCH_WASM_TEST")=="1" && m_browser && m_attached && m_control->isBoundToWindow() && m_engine->finished(m_browser) && m_engine->frames(m_browser)){
-            const char* title=m_engine->title(m_browser);
-            if(title && !strncmp(title,"WASMTEST:",9) && strstr(title,"moduleworker=") && !strstr(title,"moduleworker=wait")){
-                printf("WASMTEST %s\n",title+9);finishTest();return;
-            }
-        }
-        if(m_selftest && m_browser && m_attached && m_control->isBoundToWindow() && m_engine->finished(m_browser) && m_engine->frames(m_browser)){
-            const char* title=m_engine->title(m_browser);
-            if(m_idleTest && title && !strcmp(title,"IDLE READY")){
-                long long wall=monotonicMilliseconds(),cpu=processCpuMicroseconds();
-                if(cpu<0){puts("FAIL process CPU timer");QCoreApplication::exit(11);return;}
-                if(m_testPhase==0){m_tapStart=wall;m_cpuStart=cpu;m_testPhase=1;}
-                else if(wall-m_tapStart>=5000){printf("IDLE_PROFILE interval_ms=%d wall_ms=%lld cpu_us=%lld\n",m_testPhase==1?10:5,wall-m_tapStart,cpu-m_cpuStart);if(m_testPhase==1){m_timer->start(5);m_tapStart=wall;m_cpuStart=cpu;m_testPhase=2;}else{puts("PASS idle pump CPU comparison completed");finishTest();}}
-                return;
-            }
-            if(m_perfTest){
-                if(qgetenv("BB10_RESEARCH_FOREGROUND_TEST")=="1"){
-                    if(!applicationIsForeground())return;
-                    if(!m_foregroundPerfStarted){m_foregroundPerfStarted=true;m_testFrames=m_engine->frames(m_browser);traceApplicationState("perf_begin");m_engine->load_html(m_browser,scrollFixture);return;}
-                }
-                unsigned callbacks=0,offset=0;if(title && sscanf(title,"SCROLL:%u:%u",&callbacks,&offset)==2 && callbacks && offset){
-                    unsigned current=m_engine->frames(m_browser);
-                    if(m_perfTest==2){
-                        printf("PUMP_COMPARISON interval_ms=%d duration_ms=3000 animation_callbacks=%u rendered_frames=%u offset=%u\n",m_testPhase%2?5:10,callbacks,current-m_testFrames,offset);
-                        if(++m_testPhase<4){m_timer->start(m_testPhase%2?5:10);m_testFrames=current;m_engine->load_html(m_browser,scrollFixture);}
-                        else{traceApplicationState("perf_end");m_foregroundPerfStarted=false;puts("PASS alternating pump scroll comparison completed");finishTest();}
-                    }else{printf("SCROLL_PROFILE duration_ms=3000 animation_callbacks=%u rendered_frames=%u offset=%u\n",callbacks,current,offset);traceApplicationState("perf_end");m_foregroundPerfStarted=false;puts("PASS synthetic scroll performance fixture completed");finishTest();}
-                }return;
-            }
-            if(m_modeTest){
-                unsigned width=0;
-                if(m_testPhase==0 && title && sscanf(title,"MOBILE:%u",&width)==1 && width){m_mobileWidth=width;toggleDesktop();m_testPhase=1;}
-                else if(m_testPhase==1 && title && sscanf(title,"DESKTOP:%u",&width)==1 && width>m_mobileWidth){printf("MODE mobile_width=%u desktop_width=%u\n",m_mobileWidth,width);toggleDesktop();m_testPhase=2;}
-                else if(m_testPhase==2 && title && sscanf(title,"MOBILE:%u",&width)==1 && width==m_mobileWidth){puts("PASS mobile default and desktop mode UA and viewport switched and restored");finishTest();}
-                return;
-            }
-            if(m_asyncTest){
-                if(qgetenv("BB10_RESEARCH_IME_STYLE_FIXTURE")=="1"){
-                    if(!applicationIsForeground()){if(!m_cursorWaitReported){m_cursorWaitReported=true;traceApplicationState("style_wait");}return;}
-                    if(!m_cursorBeginReported){m_cursorBeginReported=true;traceApplicationState("style_begin");}
-                    if(m_testPhase==0 && title && !strcmp(title,"ASYNC READY")){
-                        TouchEvent down(TouchType::Down,40,40,40,40,40,40,m_control),up(TouchType::Up,40,40,40,40,40,40,m_control);
-                        touched(&down);touched(&up);m_testPhase=1;
-                    }else if(m_testPhase==1 && title && !strcmp(title,"ASYNC FOCUS") && m_control->isFocused()){
-                        if(m_engine->ime_update(m_browser,"a\xf0\x9f\x98\x80" "b",4)){puts("STYLE_FIXTURE initial preedit queued");m_testPhase=2;}
-                    }else if(m_testPhase==2 && title && !strcmp(title,"STYLE 1")){
-                        if(m_engine->ime_style_fixture(m_browser,1)){puts("STYLE_FIXTURE red queued");m_testPhase=3;}
-                    }else if(m_testPhase==3 && title && !strcmp(title,"STYLE 2")){
-                        if(m_engine->ime_style_fixture(m_browser,1)){puts("STYLE_FIXTURE identical red queued");m_tapStart=monotonicMilliseconds();m_testPhase=4;}
-                    }else if(m_testPhase==4 && title && !strcmp(title,"STYLE 2") && monotonicMilliseconds()-m_tapStart>=1000){
-                        if(m_engine->ime_style_fixture(m_browser,2)){puts("STYLE_FIXTURE blue queued after unchanged fast path");m_testPhase=5;}
-                    }else if(m_testPhase==5 && title && !strcmp(title,"STYLE 3")){
-                        traceApplicationState("style_end");puts("PASS synthetic preedit style changes reached DOM; identical style suppressed; no native IMF or pixel rendering");finishTest();
-                    }
-                    return;
-                }
-                if(qgetenv("BB10_RESEARCH_CURSOR_FIXTURE")=="1"){
-                    if(!applicationIsForeground()){if(!m_cursorWaitReported){m_cursorWaitReported=true;traceApplicationState("cursor_wait");}return;}
-                    if(!m_cursorBeginReported){m_cursorBeginReported=true;traceApplicationState("cursor_begin");}
-                    if(m_testPhase==0 && title && !strcmp(title,"ASYNC READY")){
-                        TouchEvent down(TouchType::Down,40,40,40,40,40,40,m_control),up(TouchType::Up,40,40,40,40,40,40,m_control);
-                        touched(&down);touched(&up);m_testPhase=1;
-                    }else if(m_testPhase==1 && title && !strcmp(title,"ASYNC FOCUS") && m_control->isFocused()){
-                        uint64_t epoch=0;uint32_t pid=(uint32_t)getpid(),component=0xfffffffeu;
-                        m_asyncQueue=m_engine->async_ime_open(m_browser,&epoch);
-                        if(!m_asyncQueue || !epoch || !m_engine->ime_route_register(m_asyncQueue,epoch,pid,component)){puts("FAIL cursor fixture route open");QCoreApplication::exit(22);return;}
-                        m_routeActive=true;
-                        if(!m_engine->imf_cursor_fixture(pid,component,1)){puts("FAIL cursor fixture end enqueue");QCoreApplication::exit(23);return;}
-                        puts("CURSOR_FIXTURE first native-shaped callback queued");m_testPhase=2;
-                    }else if(m_testPhase==2 && title && !strcmp(title,"CURSOR 4")){
-                        puts("CURSOR_FIXTURE first DOM cursor observed");
-                        if(!m_engine->imf_cursor_fixture((uint32_t)getpid(),0xfffffffeu,0)){puts("FAIL cursor fixture start enqueue");QCoreApplication::exit(24);return;}
-                        puts("CURSOR_FIXTURE same text, native-shaped start queued");m_testPhase=3;
-                    }else if(m_testPhase==3 && title && !strcmp(title,"CURSOR 0")){
-                        if(m_engine->imf_cursor_fixture((uint32_t)getpid(),0xfffffffeu,2) || !m_engine->ime_route_retire((uint32_t)getpid(),0xfffffffeu) || !m_engine->async_ime_close(m_asyncQueue)){puts("FAIL cursor fixture route close");QCoreApplication::exit(25);return;}
-                        m_routeActive=false;m_asyncQueue=0;
-                        traceApplicationState("cursor_end");puts("PASS synthetic native-shaped preedit callback moved DOM cursor 4 to 0; no system IMF input");finishTest();
-                    }
-                    return;
-                }
-                if(qgetenv("BB10_RESEARCH_FOREGROUND_TEST")=="1" && !m_foregroundPerfStarted){
-                    if(!applicationIsForeground())return;
-                    m_foregroundPerfStarted=true;traceApplicationState("ime_begin");
-                }
-                if(m_testPhase==0 && title && !strcmp(title,"ASYNC READY")){
-                    TouchEvent down(TouchType::Down,40,40,40,40,40,40,m_control),up(TouchType::Up,40,40,40,40,40,40,m_control);
-                    touched(&down);touched(&up);m_testPhase=1;
-                }else if(m_testPhase==1 && title && !strcmp(title,"ASYNC FOCUS") && m_control->isFocused()){
-                    if(m_engine->ime_update(m_browser,"warmup",6))m_testPhase=2;
-                }else if(m_testPhase==2 && title && !strcmp(title,"ASYNC WARM")){
-                    uint64_t epoch=0;if(!m_engine->ime_commit(m_browser,"")){puts("FAIL async warmup commit");QCoreApplication::exit(6);return;}
-                    m_asyncQueue=m_engine->async_ime_open(m_browser,&epoch);if(!m_asyncQueue || !epoch){puts("FAIL async IME open");QCoreApplication::exit(7);return;}
-                    uint32_t pid=(uint32_t)getpid(),component=0xfffffffeu;if(!m_engine->ime_route_register(m_asyncQueue,epoch,pid,component)){puts("FAIL synthetic session register");QCoreApplication::exit(8);return;}m_routeActive=true;
-                    AsyncIMEWorker worker={m_engine,pid,component,0};pthread_t thread;
-                    if(pthread_create(&thread,NULL,sendAsyncIME,&worker)){puts("FAIL async IME worker create");QCoreApplication::exit(8);return;}
-                    pthread_join(thread,NULL);if(!worker.ok){puts("FAIL async IME worker post");QCoreApplication::exit(9);return;}
-                    if(!m_engine->ime_route_retire(pid,component)){puts("FAIL synthetic session retire");QCoreApplication::exit(9);return;}m_routeActive=false;
-                    const uint32_t stale[]={'x'};if(m_engine->ime_route_post(pid,component,1,stale,1,0)){puts("FAIL stale synthetic session accepted");QCoreApplication::exit(9);return;}m_testPhase=3;
-                }else if(m_testPhase==3 && title && !strcmp(title,"ASYNC PASS")){
-                    if(!m_engine->async_ime_close(m_asyncQueue)){puts("FAIL async IME close");QCoreApplication::exit(10);return;}
-                    m_asyncQueue=0;puts("PASS sandbox worker-thread IME preedit and Chinese commit reached WebKit in order");puts("PASS synthetic session route rejected callback after retirement");
-                    if(qgetenv("BB10_RESEARCH_IMF_KEY_FIXTURE")=="1"){
-                        if(!m_engine->native_key_fixture || !m_engine->native_key_callbacks || !m_engine->native_key_match || !m_engine->native_key_fixture(m_browser)){puts("FAIL foreground IMF key fixture transfer");QCoreApplication::exit(14);return;}
-                        m_tapStart=monotonicMilliseconds();m_testPhase=4;
-                    }else finishTest();
-                }else if(m_testPhase==4){
-                    if(title && !strcmp(title,"NATIVE INPUT OBSERVED"))m_nativeInputObserved=true;
-                    if(monotonicMilliseconds()-m_tapStart>=1500){
-                        printf("IMF_KEY_FOREGROUND callbacks=%u match_mask=%u native_input=%d\n",m_engine->native_key_callbacks(m_browser),m_engine->native_key_match(m_browser),m_nativeInputObserved);traceApplicationState("ime_end");m_foregroundPerfStarted=false;
-                        puts("PASS foreground IMF key fixture transfer; callback not required");finishTest();
-                    }
-                }
-                return;
-            }
-            if(m_tapTest){
-                if(qgetenv("BB10_RESEARCH_FOREGROUND_TEST")=="1" && !applicationIsForeground())return;
-                if(m_testPhase==0 && title && !strcmp(title,"TAP READY")){
-                    traceApplicationState("first_begin");
-                    m_tapStart=monotonicMilliseconds();
-                    TouchEvent down(TouchType::Down,40,40,40,40,40,40,m_control),up(TouchType::Up,40,40,40,40,40,40,m_control);
-                    touched(&down);touched(&up);m_testPhase=1;
-                } else if(m_testPhase==1 && title && qgetenv("BB10_RESEARCH_REPEAT_TAP")=="1" && !strcmp(title,"LINK CLICK 1")){
-                    traceApplicationState("second_begin");
-                    printf("REPEAT_TAP first_delay_ms=%lld\n",monotonicMilliseconds()-m_tapStart);m_tapStart=monotonicMilliseconds();
-                    TouchEvent down(TouchType::Down,40,40,40,40,40,40,m_control),up(TouchType::Up,40,40,40,40,40,40,m_control);
-                    touched(&down);touched(&up);m_testPhase=6;
-                } else if((m_testPhase==1 || m_testPhase==6) && title && (!strcmp(title,"LINK CLICK") || !strcmp(title,"LINK CLICK 2"))){
-                    traceApplicationState("link_end");
-                    if(m_testPhase==6)printf("REPEAT_TAP second_delay_ms=%lld\n",monotonicMilliseconds()-m_tapStart);
-                    if(qgetenv("BB10_RESEARCH_TOUCH_TRACE")=="1")printf("TOUCH_TITLE time_ms=%lld kind=link\n",monotonicMilliseconds());
-                    printf("PASS unmodified link click from Cascades touch delay_ms=%lld\n",monotonicMilliseconds()-m_tapStart);m_tapStart=monotonicMilliseconds();
-                    TouchEvent down(TouchType::Down,40,160,40,160,40,160,m_control),up(TouchType::Up,40,160,40,160,40,160,m_control);
-                    touched(&down);touched(&up);m_testPhase=2;
-                } else if(m_testPhase==2 && title && !strcmp(title,"INPUT FOCUS") && m_control->isFocused()){
-                    if(qgetenv("BB10_RESEARCH_TOUCH_TRACE")=="1")printf("TOUCH_TITLE time_ms=%lld kind=input\n",monotonicMilliseconds());
-                    printf("PASS unmodified input focused by touch delay_ms=%lld\n",monotonicMilliseconds()-m_tapStart);
-                    KeyEvent down('a','a',true,false,false,false,0),up('a','a',false,false,false,false,0);
-                    keyed(&down);keyed(&up);m_testPhase=3;
-                } else if(m_testPhase==3 && title && !strcmp(title,"INPUT a")){
-                    puts("PASS unmodified input focused by touch and received key");
-                    KeyEvent down(KEYCODE_BACKSPACE,8,true,false,false,false,0),up(KEYCODE_BACKSPACE,8,false,false,false,false,0);
-                    keyed(&down);keyed(&up);m_testPhase=4;
-                } else if(m_testPhase==4 && title && !strcmp(title,"INPUT EMPTY")){
-                    puts("PASS Q10 physical backspace codes deleted web input");
-                    KeyEvent down(KEYCODE_RETURN,13,true,false,false,false,0),up(KEYCODE_RETURN,13,false,false,false,false,0);
-                    keyed(&down);keyed(&up);m_testPhase=5;
-                } else if(m_testPhase==5 && title && !strcmp(title,"FORM SUBMITTED") && m_control->isFocused()){
-                    puts("PASS Q10 Enter codes submitted form and kept web focus");finishTest();
-                }
-                return;
-            }
-            unsigned char pixel[4]={0,0,0,0};int visible=0;
-            bool sampled=m_engine->sample(m_browser,pixel,&visible);
-            bool color=sampled && pixel[1]==120 && pixel[3]==255 && ((pixel[0]==240 && pixel[2]==1)||(pixel[0]==1 && pixel[2]==240));
-            if(m_testPhase==0 && title && !strcmp(title,"CASCADE HOST OK") && visible && color){
-                puts("PASS Cascades control bound, visible and rendered known WebKit page pixels");
-                TouchEvent down(TouchType::Down,40,40,40,40,40,40,m_control),up(TouchType::Up,40,40,40,40,40,40,m_control);
-                touched(&down);touched(&up);m_testPhase=1;
-            } else if(m_testPhase==1 && title && !strcmp(title,"HOST FOCUS") && m_control->isFocused()){
-                KeyEvent down('a','a',true,false,false,false,0),up('a','a',false,false,false,false,0);
-                keyed(&down);keyed(&up);m_testPhase=2;
-            } else if(m_testPhase==2 && title && !strcmp(title,"HOST KEY a")){
-                puts("PASS synthetic Cascades touch and QNX key events reached WebKit form");
-                if(m_httpsTest){char uri[160];snprintf(uri,sizeof(uri),"https://example.com/?bb10-host=%ld-%ld",(long)time(NULL),(long)getpid());m_testFrames=m_engine->frames(m_browser);m_testPhase=3;m_address->setText(QString::fromLatin1(uri));navigate();}
-                else finishTest();
-            } else if(m_testPhase==3 && qgetenv("BB10_RESEARCH_EXPECT_TLS_REJECT")!="1" && title && !strcmp(title,"Example Domain") && m_engine->frames(m_browser)>m_testFrames && visible){
-                puts("PASS Cascades host loaded public HTTPS and received a new visible child frame");finishTest();
-            }
-        }
+
     }
-    void finishTest(){
-        m_selftest=false;
-        if(qgetenv("BB10_RESEARCH_HOLD_DISPLAY")=="1"){
-            puts("sandbox diagnostic holding display for capture");
-            QTimer::singleShot(30000,QCoreApplication::instance(),SLOT(quit()));
-        }else QCoreApplication::exit(0);
-    }
-    void timeout(){if(m_selftest){unsigned char p[4]={0,0,0,0};int visible=0;int sampled=m_browser && m_engine->sample(m_browser,p,&visible);const char* title=m_browser?m_engine->title(m_browser):0;printf("FAIL Cascades host timeout phase=%d created=%d attached=%d bound=%d focused=%d sampled=%d visible=%d pixel=%u,%u,%u,%u title=%s\n",m_testPhase,!!m_browser,m_attached,m_control->isBoundToWindow(),m_control->isFocused(),sampled,visible,p[0],p[1],p[2],p[3],title?title:"(none)");m_selftest=false;QCoreApplication::exit(5);}}
+
     void navigate(){if(m_address)navigateText(m_address->text());}
     void navigateText(const QString& input){
         /* Address or search: see bb10-address-input.h. The result is still
@@ -1753,8 +976,7 @@ public slots:
             if(m_shell)m_shell->setErrorMessage(tr("Please enter a valid address"));return;
         }
         QByteArray uri=url.toEncoded();
-        if(m_navigationTiming && m_shell && !m_shell->incognito())
-            printf("ADDRESS_SUBMIT time_ms=%lld ready=%d\n",monotonicMilliseconds(),!!m_browser);
+
         if(m_library && m_library->isVisible())m_library->hide();
         /* A navigation abandons the gesture that started it. */
         endTouchGesture("navigate");
@@ -1763,7 +985,7 @@ public slots:
             m_framesBeforeInitialCommit=0;
             m_shell->showInitialLoad(url.host());
         }
-        if(m_shell){printf("SHELL_TRACE navigate browser=%d attached=%d bound=%d\n",!!m_browser,m_attached,m_control->isBoundToWindow());m_shellFrameReported=false;m_shell->setErrorMessage(QString());m_shell->setLoading(true);m_shell->setAddressText(url.toString());m_pendingUri=uri;m_shell->setHomeVisible(false);}
+        if(m_shell){m_shell->setErrorMessage(QString());m_shell->setLoading(true);m_shell->setAddressText(url.toString());m_pendingUri=uri;m_shell->setHomeVisible(false);}
         /* Showing the view can synchronously trigger layoutChanged, which may
          * have already consumed this pending request. Avoid navigating twice. */
         m_activeTabHasPage=true;m_restoreLoad=false;
@@ -1790,13 +1012,13 @@ public slots:
             if(unwrapped && unwrapped!=m_unwrapSeen){
                 m_unwrapSeen=unwrapped;
                 QString target=QString::fromUtf8(m_engine->unwrap_uri(m_browser));
-                if(!m_shell->incognito())printf("SHELL_UNWRAP target=%s\n",qPrintable(target));
+
                 if(!target.isEmpty()){
                     QByteArray uri=target.toUtf8();
                     m_shell->setAddressText(target);
                     m_shell->setHomeVisible(false);
                     m_shell->setLoading(true);
-                    m_loadStart=monotonicMilliseconds();
+
                     /* An "open in app" link whose real destination is a web
                      * page: open the page and say so, instead of silently
                      * switching (the user should know the app scheme was
@@ -1816,12 +1038,12 @@ public slots:
         QString uri=QString::fromUtf8(m_engine->blocked_uri(m_browser));
         int colon=uri.indexOf(':');
         QString scheme=(colon>0?uri.left(colon):uri).toLower();
-        if(!m_shell->incognito())printf("SHELL_BLOCKED scheme=%s serial=%u uri=%s\n",qPrintable(scheme),serial,qPrintable(uri));
+
         m_blockedNotice=tr("This link opens another app: %1").arg(scheme);
         m_shell->setErrorMessage(m_blockedNotice);
         QTimer::singleShot(5000,this,SLOT(clearBlockedNotice()));
     }
-    void shellVisibility(bool visible){if(m_shell)printf("SHELL_TRACE visibility desired=%d browser=%d attached=%d bound=%d\n",visible,!!m_browser,m_attached,m_control->isBoundToWindow());if(m_browser){setInputOwner(visible && !sessionWindowPending()?OwnerWeb:OwnerBackground,"page-visibility");if((!visible || (m_attached && !sessionWindowPending())) && !m_engine->visible(m_browser,visible?1:0))puts("FAIL updating research child visibility");}}
+    void shellVisibility(bool visible){if(m_browser){setInputOwner(visible && !sessionWindowPending()?OwnerWeb:OwnerBackground,"page-visibility");if((!visible || (m_attached && !sessionWindowPending())) && !m_engine->visible(m_browser,visible?1:0))puts("FAIL updating research child visibility");}}
     /* Copy the engine's pending dialog right after iterating; its strings are
      * only valid until the next iterate or answer. */
     void syncScriptDialog(){
@@ -1830,39 +1052,9 @@ public slots:
             int type=0,offer=0;const char* message=0;const char* defaultText=0;
             unsigned serial=m_engine->dialog_peek(m_browser,&type,&message,&defaultText,&offer);
             if(serial==m_dialogs->serial())return;
-            if(serial){printf("SCRIPT_DIALOG show serial=%u type=%d offer_suppress=%d\n",serial,type,offer);request.serial=serial;request.type=type;request.message=QString::fromUtf8(message?message:"");request.defaultText=QString::fromUtf8(defaultText?defaultText:"");request.offerSuppress=offer!=0;}
+            if(serial){request.serial=serial;request.type=type;request.message=QString::fromUtf8(message?message:"");request.defaultText=QString::fromUtf8(defaultText?defaultText:"");request.offerSuppress=offer!=0;}
         }
         m_dialogs->sync(request);
-    }
-    /* Diagnostic only: the built-in page loads through the same deferred
-     * shell path as a typed address; its URI stays about:blank. */
-    void openDialogFixture(){
-        puts("SCRIPT_DIALOG fixture opening");
-        m_shell->setErrorMessage(QString());m_shell->setAddressText(QString::fromUtf8("对话框诊断（内置页面）"));
-        m_pendingHtml=m_fccTest?
-            "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<style>body{margin:0;background:#e1f3ef;font:24px sans-serif}p{margin:36px}"
-            "input{position:absolute;left:60px;top:276px;width:600px;height:58px;"
-            "box-sizing:border-box;padding:0 8px;border:1px solid #aaa;font:28px sans-serif;background:#eee}"
-            "#b{top:470px}#c{top:587px}</style>"
-            "<p>WPE source page</p><p id=status>Waiting for focus</p>"
-            "<p id=article>English brown words &#20013;&#25991;. The next sentence.</p>"
-            "<input id=a value='The quick brown fox jumps over the lazy dog'>"
-            "<input id=b value='Another text field'>"
-            "<input id=c value='Less room below this field'>"
-            "<script>if(location.hash==='#fcc-auto')document.getElementById('a').focus();"
-            "setInterval(()=>{const e=document.activeElement;"
-            "const s=document.getElementById('status');"
-            "const selected=getSelection(),n=document.getElementById('article').firstChild;"
-            "const caption=!selected.isCollapsed?(selected.anchorNode===n&&selected.focusNode===n?"
-            "'WPE range '+selected.getRangeAt(0).startOffset+'-'+selected.getRangeAt(0).endOffset:'WPE document range'):"
-            "'WPE focus '+e.id+' caret '+e.selectionStart+'-'+e.selectionEnd;"
-            "if(s.textContent!==caption)s.textContent=caption;"
-            "if(document.title!==caption)document.title=caption},100)</script>":dialogFixture;
-        if(m_fccBridgeSelftest)
-            m_pendingHtml.replace("if(location.hash==='#fcc-auto')", "");
-        m_shell->setHomeVisible(false);
-        if(m_browser && !m_pendingHtml.isEmpty() && !sessionWindowPending()){QByteArray html=m_pendingHtml;m_pendingHtml.clear();m_engine->load_html(m_browser,html.constData());}
     }
 
     void beginPageWord()
@@ -1935,7 +1127,7 @@ public slots:
                 m_pageWordDeadline=now+650;
                 ++m_pageWordHoldStage;
                 m_engine->expand_page_word(m_browser,m_pageWordPending,m_pageWordHoldStage);
-                if(m_touchTrace)printf("PAGE_WORD hold stage=%u elapsed=%lld\n",m_pageWordHoldStage,now-m_contactStart);
+
             }
         }else if(!m_contact){
             if(!m_pageWordNativeRequested){
@@ -1953,7 +1145,7 @@ public slots:
                     m_pageWordNativeSerial=serial;
                     if(!m_pageGripAssetChecked){
                         m_pageGripAssetChecked=true;
-                        Image knob=stockPageGrip();
+                        Image knob=pageGripImage();
                         m_pageGripAssetAvailable=!knob.isNull();
                         if(m_pageGripAssetAvailable)for(int i=0;i<2;++i)m_pageGripMarker[i]->setImage(knob);
                     }
@@ -2059,7 +1251,7 @@ public slots:
             m_pageGripHit[i]->setTranslationY(hitTop);
             m_pageGripHit[i]->setPreferredSize(qMax<qreal>(1,r-l),qMin(m_frame.height(),y+22)-hitTop);
             m_pageGripHit[i]->setVisible(true);
-            if(m_pageGripTrace)printf("GRIP area %d x=%.0f..%.0f y=%.0f\n",i,l,r,y);
+
         }
     }
 
@@ -2067,7 +1259,7 @@ public slots:
     {
         if(!m_pageWordNativeSerial||!m_pageGripDirect||!event||!webInteractionAllowed())return;
         const QPoint at(qRound(event->screenX()),qRound(event->screenY()));
-        if(m_pageGripTrace)printf("GRIP event down=%d up=%d cancel=%d xy=%d,%d\n",event->isDown(),event->isUp(),event->isCancel(),at.x(),at.y());
+
         if(event->isCancel()){
             if(m_pageGripSide>=0){m_pageGripReleased=true;positionPageGrips();pumpPageGrip();}
             return;
@@ -2113,7 +1305,7 @@ public slots:
             int status=m_engine->grip_result(m_browser,m_pageWordNativeSerial,data,sizeof(data));
             if(!status)return;
             m_pageGripWaiting=false;
-            if(m_pageGripTrace)printf("GRIP reply status=%d geometry=%s\n",status,status>0?data:"-");
+
             if(status<0){closePageWordNative();return;}
             QList<QByteArray> geometry=QByteArray(data).split('|');
             if(geometry.size()==12 || (geometry.size()==6 && geometry[0]=="menu")){
@@ -2191,8 +1383,7 @@ public slots:
         if(!m_pageWordMenu->write(request))return;
         m_pageWordMenuId=id;
         m_pageWordMenuSerial=serial;
-        if(m_touchTrace)printf("PAGE_WORD menu requested serial=%u x=%d y=%d width=%d height=%d\n",
-            serial,anchor.x(),anchor.y(),anchor.width(),anchor.height());
+
     }
 
     void dismissPageWordMenu()
@@ -2224,7 +1415,7 @@ public slots:
         bool indexOk=false;
         const int action=selected[0].toInt(&indexOk);
         if(!indexOk || action<PageWordCopy || action>PageWordLookup)return;
-        if(m_touchTrace)printf("PAGE_WORD menu action=%d serial=%u\n",action,serial);
+
         if(action==PageWordCopy){
             m_engine->copy_page_word(m_browser,serial);
         }else if(action==PageWordSelectAll){
@@ -2323,10 +1514,7 @@ public slots:
         m_editPasteMenuHit=QRectF(caret.x()-80,caret.bottom()+10,160,160)
             .intersected(QRectF(QPointF(),m_frame.size()));
         m_editPasteCommit=m_engine->commit_serial(m_browser);
-        printf("PASTE_MENU show x=%d y=%d w=%d h=%d hit=[%.0f,%.0f,%.0f,%.0f] source=empty-field\n",
-            visible.x(),visible.y(),visible.width(),visible.height(),
-            m_editPasteMenuHit.x(),m_editPasteMenuHit.y(),
-            m_editPasteMenuHit.width(),m_editPasteMenuHit.height());
+
     }
 
     void dismissEditorPaste()
@@ -2337,7 +1525,7 @@ public slots:
         m_editPasteMenuSerial=0;
         m_editPasteMenuHit=QRectF();
         m_editPasteMenu->write("msg::cancel\ndat:json:{\"id\":\""+id+"\"}\n");
-        puts("PASTE_MENU hide");
+
     }
 
     void readEditorPaste()
@@ -2361,7 +1549,7 @@ public slots:
         // first so the paste lands in WPE, which is the page's own caret.
         if(m_fccSerial || m_fccPending)fccHide();
         const int issued=m_engine->edit?m_engine->edit(m_browser,3):0;
-        printf("PASTE_MENU paste issued=%d\n",issued);
+
         // A successful paste consumes the clipboard: watch for WebKit's read
         // of text/plain (clipboard_read_time advances only on a real read),
         // then empty the system clipboard so later taps do not offer the
@@ -2388,9 +1576,8 @@ public slots:
         }
         if(clipboard_read_time()==m_editPasteConfirmReadTime)return;
         m_editPasteConfirmDeadline=0;
-        if(empty_clipboard()==0)
-            puts("PASTE_MENU clipboard cleared after paste");
-        else
+        if(empty_clipboard()!=0)
+
             puts("PASTE_MENU clipboard clear failed");
     }
 
@@ -2429,7 +1616,7 @@ public slots:
             closePageWordNative();
             if(m_tabs && bb10_tab_list_count(m_tabs)<BB10_TAB_MAX)shellNewTab();
             navigateText(QString::fromLatin1(url));
-            if(m_touchTrace)puts("PAGE_WORD lookup opened");
+
         }
     }
 
@@ -2442,7 +1629,7 @@ public slots:
         }
         m_pageWordShareDeadline=0;
         m_pageWordShare->trigger(QLatin1String("bb.action.SHARE"));
-        if(m_touchTrace)puts("PAGE_WORD share invoked");
+
     }
 
     void pageWordShareFinished()
@@ -2476,8 +1663,7 @@ public slots:
         connect(m_fccPage,SIGNAL(initialized(const QString&)),this,SLOT(fccReady(const QString&)));
         connect(m_fccPage,SIGNAL(javaScriptResult(int,const QVariant&)),this,SLOT(fccScriptResult(int,const QVariant&)));
         connect(m_fccView,SIGNAL(messageReceived(const QVariantMap&)),this,SLOT(fccMirrorMessage(const QVariantMap&)));
-        connect(m_fccPage,SIGNAL(contextMenuShowRequested(bb::cascades::ActionSet*)),
-            this,SLOT(fccMenuRequested(bb::cascades::ActionSet*)));
+
         connect(m_fccEvents,SIGNAL(eventHandled(bb::cascades::Event*)),this,SLOT(fccEventHandled(bb::cascades::Event*)));
         connect(m_fccView,SIGNAL(touchCapture(bb::cascades::TouchEvent*)),this,SLOT(fccRealTouch(bb::cascades::TouchEvent*)));
         fccConnectPage(m_fccPage->uniqueId());
@@ -2534,39 +1720,6 @@ public slots:
             QString::fromLatin1("text/html"),QUrl("local:///"));
     }
 
-    void fccRunBridgeSelftest()
-    {
-        if(!m_fccBridgeSelftest||m_fccBridgePhase==4||!m_browser||!m_engine->fcc_snapshot||!m_engine->fcc_result
-            ||!m_engine->fcc_range||m_dialogFixturePending||!m_engine->finished(m_browser))return;
-        const QByteArray title(m_engine->title(m_browser));
-        if(m_fccBridgePhase==0 && title.startsWith("WPE focus a caret ")){
-            m_engine->fcc_snapshot(m_browser,300,300,100001);
-            m_fccBridgePhase=1;
-        }else if(m_fccBridgePhase==1){
-            char response[8192];
-            if(!m_engine->fcc_result(m_browser,100001,response,sizeof(response)))return;
-            QList<QByteArray> fields=QByteArray(response).split('|');
-            if(fields.size()<37||fields[1]!="1"||!fields[15].startsWith("The%20quick")){
-                puts("FCC_BRIDGE FAIL snapshot could not identify active field a");
-                m_fccBridgePhase=4;
-                return;
-            }
-            puts("FCC_BRIDGE PASS snapshot identified active field a");
-            m_engine->fcc_range(m_browser,100001,20,20);
-            m_fccBridgePhase=2;
-        }else if(m_fccBridgePhase==2 && title=="WPE focus a caret 20-20"){
-            puts("FCC_BRIDGE PASS WPE DOM caret moved to 20");
-            m_engine->fcc_snapshot(m_browser,300,495,100002);
-            m_fccBridgePhase=3;
-        }else if(m_fccBridgePhase==3){
-            char response[128];
-            if(!m_engine->fcc_result(m_browser,100002,response,sizeof(response)))return;
-            printf("FCC_BRIDGE %s switch to inactive field b starts a separate sequence\n",
-                QByteArray(response)=="2|0"?"PASS":"FAIL");
-            m_fccBridgePhase=4;
-        }
-    }
-
     void fccReady(const QString& id)
     {
         if(sender()==m_fccPage)fccConnectPage(id);
@@ -2607,11 +1760,6 @@ public slots:
         delete event;
     }
 
-    void fccMenuRequested(bb::cascades::ActionSet* actions)
-    {
-        if(sender()==m_fccPage && actions)puts("FCC_NATIVE context menu requested");
-    }
-
     void fccSyntheticTap(long long now)
     {
         const bool down=(m_fccStage%2)!=0;
@@ -2626,7 +1774,7 @@ public slots:
         if(!down)++m_fccSequence;
         m_fccStage=down?2:0;
         if(!down && m_fccPrimeHoldMs>70){
-            printf("FCC_TRACE priming_tap at=%d,%d restore=%d-%d\n",m_fccX,m_fccY,m_fccStart,m_fccEnd);
+
             m_fccRestorePending=true;
         }else if(!down){
             // A repeat tap reached WPE while the mirror was starting. Let the
@@ -2650,7 +1798,7 @@ public slots:
                 m_fccNextAt=monotonicMilliseconds()+60;
                 return;
             }
-            if(m_pageGripTrace)printf("FCC_LAYOUT advances=%s\n",reply.mid(6).toLatin1().constData());
+
             m_fccInitScript.clear();
             m_fccEvents->setKeyboardFocus(true);
             if(m_fccPrimeHoldMs){
@@ -2677,7 +1825,7 @@ public slots:
                 m_fccView->requestFocus();
                 setInputOwner(OwnerNativeEditor,"fcc-editor-ready");
             }
-            printf("FCC_PRIME caret=%d-%d source=%s\n",m_fccStart,m_fccEnd,nativeRange?"native-range":"page");
+
         }else if(token==m_fccRangeQuery){
             m_fccRangeQuery=0;
             const QStringList fields=result.toString().split(QLatin1Char('|'));
@@ -2719,7 +1867,7 @@ public slots:
         m_fccExchange=0;
         const QList<QByteArray> fields=QByteArray(response).split('|');
         if(fields.size()!=8){
-            if(m_touchTrace)printf("FCC_EXCHANGE ended reason=%s\n",QByteArray(response)=="conflict"?"conflict":"focus");
+
             fccHide();setInputOwner(OwnerWeb,"fcc-exchange-ended");
             return;
         }
@@ -2731,10 +1879,7 @@ public slots:
         }
         m_fccValue=fields[0];m_fccStart=fields[1].toInt();m_fccEnd=fields[2].toInt();
         m_fccScrollLeft=fields[3].toDouble();
-        if((m_fccExchangeMode || m_fccExchangeScroll) && m_touchTrace)
-            printf("FCC_EXCHANGE wrote=%s range=%d-%d scroll=%.1f/%.1f\n",
-                m_fccExchangeMode==2?"text":m_fccExchangeMode==1?"range":"viewport",
-                m_fccStart,m_fccEnd,m_fccScrollLeft,m_fccSampleScrollLeft);
+
         if(m_fccComposing || (m_fccValue==m_fccSampleValue &&
             m_fccStart==m_fccSampleStart && m_fccEnd==m_fccSampleEnd))return;
         // The native user can keep typing while WebKit answers. Update only
@@ -2765,33 +1910,19 @@ public slots:
     {
         if(m_fccNativeContact || m_fccStage || m_fccRestorePending || !m_fccInitScript.isEmpty())return;
         m_fccNativeContact=true;
-        puts("FCC_NATIVE first physical contact on the primed field");
-    }
 
-    QPointF webBiasAt(const QPointF& raw) const
-    {
-        // Keep small controls along the viewport perimeter directly reachable.
-        // Fading the axes independently still applied the full vertical bias
-        // to the Baidu close button sitting against the right edge.
-        const int bias=qMax(qAbs(m_webTouchBias.x()),qAbs(m_webTouchBias.y()));
-        if(!bias)return QPointF();
-        const qreal edge=qMin(qMin(raw.x(),m_frame.width()-1-raw.x()),
-                              qMin(raw.y(),m_frame.height()-1-raw.y()));
-        const qreal preciseEdge=48; // physical pixels, one Q10 touch target
-        const qreal weight=qBound<qreal>(0,(edge-preciseEdge)/(2*bias),1);
-        return QPointF(m_webTouchBias)*weight;
     }
 
     void fccRelayTap(const QPointF& raw)
     {
         if(!webInteractionAllowed() || !m_fccBounds.contains(raw) || m_fccField.contains(raw))return;
-        QPointF point=raw-webBiasAt(raw);
+        QPointF point=raw;
         // Cascades can deliver Down to the page and release to the native
         // margin. Finish that contact with its original sequence and point.
         // A margin tap with no pending Down needs the full touch pair.
         const bool pending=m_contact;
         if(pending){
-            const QPointF delta=raw-m_contactBias-QPointF(m_touchDownX,m_touchDownY);
+            const QPointF delta=raw-QPointF(m_touchDownX,m_touchDownY);
             if(!m_fccExitOnRelease || m_touchMoved || m_pageWordTracking ||
                 delta.x()*delta.x()+delta.y()*delta.y()>m_touchSlop*m_touchSlop)return;
             m_contact=false;
@@ -2815,8 +1946,7 @@ public slots:
         m_fccPending=m_fccTapSerial;
         m_fccRequestAt=monotonicMilliseconds()+95;
         m_fccFocusDeadline=m_fccRequestAt+550;
-        printf("FCC_RELAY complete=%s x=%.0f y=%.0f\n",pending?"pending-up":"tap",
-            point.x(),point.y());
+
     }
 
     void fccHide(bool restoreFocus=true)
@@ -2869,7 +1999,7 @@ public slots:
             !webInteractionAllowed())return;
         m_fccResumeIme=false;
         const int restored=m_engine->reclaim_ime(m_browser);
-        if(m_touchTrace)printf("FCC_IME handoff restored=%d\n",restored);
+
     }
 
     void finishFccPageTouch(bool blankTap=false)
@@ -2883,7 +2013,7 @@ public slots:
 
     void fccPump()
     {
-        if(!m_fccTest||!m_browser||!m_shell||!m_engine->fcc_snapshot||!m_engine->fcc_result||
+        if(!m_browser||!m_shell||!m_engine->fcc_snapshot||!m_engine->fcc_result||
             !m_engine->fcc_exchange||!m_engine->fcc_exchange_result)return;
         if(m_editPasteMenuSerial && (m_address->isFocused() || !applicationIsForeground() ||
             m_shell->homeVisible() || m_shell->menuOpen() ||
@@ -2908,7 +2038,7 @@ public slots:
         if(!m_fccBrowserPrimed && m_attached && m_engine->finished(m_browser)){
             m_fccBrowserPrimed=true;
             m_control->requestFocus();
-            puts("FCC_TAP browser focus primed before touch");
+
         }
         if(m_fccStage && now>=m_fccNextAt)fccSyntheticTap(now);
         if(m_fccSerial && !m_fccInitScript.isEmpty()){
@@ -2977,9 +2107,7 @@ public slots:
         m_fccPending=0;
         const bool moved=id && fields.size()>=37 && fields[1]=="2";
         const bool ready=moved || (id && fields.size()>=37 && fields[1]=="1");
-        if(m_touchTrace && fields.size()==3 && fields[0]=="unsupported")
-            printf("FCC_TAP unsupported tag=%s type=%s\n",fields[1].constData(),fields[2].constData());
-        if(m_touchTrace)printf("FCC_TAP field=%u primed=%d\n",id,ready);
+
         if(ready && fields[6].toDouble()>0)
             cacheEditorFromSnapshot(fields,m_frame.width()/fields[6].toDouble());
         // WebCore places the caret during the original touch. Copy that selection
@@ -3041,8 +2169,7 @@ public slots:
         // If the viewport reaches the previous editor, relay its taps below.
         m_fccBounds=field.adjusted(-122,-spaceAbove,122,qMin<qreal>(270,roomBelow)).intersected(
             QRectF(0,0,m_frame.width(),m_frame.height()));
-        if(m_touchTrace)printf("FCC_VIEWPORT y=%.0f h=%.0f below=%.0f\n",
-            m_fccBounds.y(),m_fccBounds.height(),roomBelow);
+
         m_fccBox->setTranslationX(m_fccBounds.x());
         m_fccBox->setTranslationY(m_fccBounds.y());
         m_fccBox->setMaxWidth(m_fccBounds.width());
@@ -3052,8 +2179,7 @@ public slots:
         m_fccView->setPreferredWidth(m_fccBounds.width());
         m_fccView->setPreferredHeight(m_fccBounds.height());
         m_fccStart=fields[7].toInt();m_fccEnd=fields[8].toInt();
-        printf("FCC_TRACE snapshot tap=%d,%d sel=%d-%d held=%lld native=%d\n",
-            m_fccX,m_fccY,m_fccStart,m_fccEnd,m_lastTapHoldMs,m_fccSerial!=0);
+
         m_fccValue=fields[15];
         m_fccSampleScrollLeft=m_fccScrollLeft=fields[9].toDouble();
         m_fccBox->setVisible(true);
@@ -3146,21 +2272,14 @@ public slots:
                     item.enabled=flags&1;item.groupLabel=flags&2;item.groupChild=flags&4;item.selected=flags&8;
                     request.items.append(item);
                 }
-                printf("OPTION_MENU show serial=%u items=%u\n",serial,count);
+
                 /* Unreadable popup: close it rather than leave the page waiting. */
                 if(request.items.isEmpty()){m_engine->option_respond(m_browser,serial,-1);request.serial=0;}
             }
         }
         m_options->sync(request);
     }
-    void traceSelectionGeometry(){
-        if(!m_dialogFixture || m_fccTest || !m_browser || !m_engine->selection_geometry)return;
-        BB10SelectionGeometry g;
-        if(!m_engine->selection_geometry(m_browser,&g) || g.identifier==m_selectionMarkerIdentifier)return;
-        m_selectionMarkerIdentifier=g.identifier;
-        printf("SELECTION_GEOMETRY id=%llu type=%d editable=%d start=%d,%d,%d,%d end=%d,%d,%d,%d\n",(unsigned long long)g.identifier,g.type,g.editable,
-            g.start_x,g.start_y,g.start_width,g.start_height,g.end_x,g.end_y,g.end_width,g.end_height);
-    }
+
     static QString htmlEscape(const QString& text){
         QString out;out.reserve(text.size()+16);
         for(int i=0;i<text.size();++i){
@@ -3261,7 +2380,7 @@ public slots:
             m_shell->setAddressText(QString());
             m_shell->setHomeVisible(true);
         }
-        printf("TABS active=%d count=%d page=%d\n",active,bb10_tab_list_count(m_tabs),m_activeTabHasPage);
+
         pushTabsToShell();syncShellCapabilities();
     }
     void toggleIncognito()
@@ -3291,7 +2410,7 @@ public slots:
             m_nativeTouchEnabled=false;
             m_failureSerial=m_recordedCommit=m_newWindowSerial=m_blockedSeen=m_unwrapSeen=0;
             m_thumbnailCommit=m_thumbnailRequest=0;m_thumbnailUrl=QUrl();
-            m_blockedNotice.clear();m_shellFrameReported=false;
+            m_blockedNotice.clear();
         }
         m_sessionWindow=0;m_attached=false;m_restoreAfterAttach=false;
         m_control->setWindowId(QString::fromLatin1("bb10-browser-session-%1").arg(++m_sessionGeneration));
@@ -3388,26 +2507,11 @@ public slots:
         if(m_engine->can_forward && m_engine->can_forward(m_browser))caps|=BB10BrowserShell::Forward;
         if(caps!=m_shellCapabilities){m_shellCapabilities=caps;m_shell->setCapabilities(caps);}
     }
-    void pumpShellHistoryTest(){
-        if(monotonicMilliseconds()>m_shellHistoryDeadline){printf("FAIL shell history timeout phase=%d\n",m_shellHistoryPhase);m_shellHistoryPhase=-1;QCoreApplication::exit(21);return;}
-        if(!applicationIsForeground())return;
-        if(m_shellHistoryPhase==0){m_shellHistoryPhase=1;navigateText(QString::fromLatin1("https://example.com/?bb10-history=one"));return;}
-        if(!m_browser || !m_engine->finished(m_browser) || m_engine->failed(m_browser))return;
-        const char* uri=m_engine->uri(m_browser);if(!uri)return;
-        if(m_shellHistoryPhase==1 && !strcmp(uri,"https://example.com/?bb10-history=one")){
-            puts("SHELL_HISTORY first loaded");m_shellHistoryPhase=2;shellHome();navigateText(QString::fromLatin1("https://example.com/?bb10-history=two"));
-        }else if(m_shellHistoryPhase==2 && !strcmp(uri,"https://example.com/?bb10-history=two") && (m_shellCapabilities&BB10BrowserShell::Back)){
-            puts("SHELL_HISTORY second loaded; back enabled");m_shellHistoryPhase=3;back();
-        }else if(m_shellHistoryPhase==3 && !strcmp(uri,"https://example.com/?bb10-history=one") && (m_shellCapabilities&BB10BrowserShell::Forward)){
-            puts("SHELL_HISTORY back loaded; forward enabled");m_shellHistoryPhase=4;forward();
-        }else if(m_shellHistoryPhase==4 && !strcmp(uri,"https://example.com/?bb10-history=two")){
-            puts("PASS shell host history state and back/forward navigation; no touch interaction tested");m_shellHistoryPhase=-1;QCoreApplication::exit(0);
-        }
-    }
+
     void shellHome(){if(m_library && m_library->isVisible())m_library->hide();if(m_shell){m_shell->setLoading(false);m_shell->setErrorMessage(QString());m_shell->setHomeVisible(true);}setInputOwner(OwnerBackground,"home");}
     void captureHomeThumbnail(const QUrl& url)
     {
-        BB10LoopScope profile("host_thumbnail_capture");
+
         if(m_shell->incognito()||!m_engine->home_snapshot_request||!m_engine->home_snapshot_result||!m_engine->commit_serial||m_errorPageShown||
             m_contact||!m_thumbnailEncodingUrl.isEmpty()||
             monotonicMilliseconds()-m_contactLastActivity<350||!applicationIsForeground())return;
@@ -3425,7 +2529,7 @@ public slots:
         m_thumbnailCommit=commit;
         if(!status||m_thumbnailUrl!=url){
             if(m_engine->release_home_snapshot)m_engine->release_home_snapshot(m_browser,commit);
-            if(m_touchTrace)puts("HOME_THUMBNAIL snapshot unavailable");
+
             return;
         }
         // QImage must own the pixels before the engine releases the snapshot.
@@ -3439,11 +2543,11 @@ public slots:
     {
         if(!m_shell||m_thumbnailEncodingUrl.isEmpty()||!m_thumbnailEncoding.isFinished()||
            m_contact||monotonicMilliseconds()-m_contactLastActivity<350)return;
-        BB10LoopScope profile("host_thumbnail_publish");
+
         const QByteArray thumbnail=m_thumbnailEncoding.result();
         if(!thumbnail.isEmpty())m_shell->setHomeThumbnail(m_thumbnailEncodingUrl,thumbnail);
         m_thumbnailEncodingUrl=QUrl();
-        if(m_touchTrace)printf("HOME_THUMBNAIL stored bytes=%d\n",thumbnail.size());
+
     }
     void changePageZoom(int action)
     {
@@ -3457,7 +2561,7 @@ public slots:
         settings.sync();
         if(settings.status()!=QSettings::NoError)
             fputs("Could not save browser page zoom preference\n",stderr);
-        if(m_touchTrace || m_closeLab)printf("PAGE_ZOOM layout percent=%d\n",percent);
+
     }
     void shellDesktop(bool desired){if(desired!=m_desktop)toggleDesktop();}
     void toggleDesktop(){
@@ -3469,58 +2573,15 @@ public slots:
     void back(){endTouchGesture("back");if(m_browser)m_engine->back(m_browser);}
     void forward(){endTouchGesture("forward");if(m_browser)m_engine->forward(m_browser);}
     void reload(){endTouchGesture("reload");if(m_browser)m_engine->reload(m_browser);}
-    void clearKeySelfTest(){if(m_nativeTest)m_nativeTest->setText("");if(m_browser)m_engine->load_html(m_browser,keySelfTestFixture);m_lastDown.clear();m_lastUp.clear();if(m_keyStatus)m_keyStatus->setText(QString::fromUtf8("按键：等待输入"));}
-    void toggleKeyRecording(){
-        if(!m_recordButton || !m_keyStatus)return;
-        if(!m_recording){m_recorded.clear();m_pressedKeys.clear();m_recordLastTime=0;m_recordOverflow=false;m_recording=true;m_recordButton->setText(QString::fromUtf8("结束录制"));m_keyStatus->setText(QString::fromUtf8("录制中：请只输入测试按键"));return;}
-        if(!m_pressedKeys.isEmpty()){m_keyStatus->setText(QString::fromUtf8("请松开所有按键后再结束"));return;}
-        m_recording=false;m_recordButton->setText(QString::fromUtf8("开始录制"));
-        if(m_recordOverflow || m_recorded.isEmpty()){m_keyStatus->setText(QString::fromUtf8("未保存：无按键或记录过长"));return;}
-        QByteArray path=qgetenv("SANDBOX")+"/data/keyboard-selftest-recording.txt",temp=path+".tmp";
-        QByteArray data("BB10_KEYS_V1\n");
-        for(int i=0;i<m_recorded.size();++i){const RecordedPhysicalKey& key=m_recorded[i];data+=QByteArray::number(key.delay)+' '+QByteArray::number(key.cap)+' '+QByteArray::number(key.symbol)+' '+QByteArray::number(key.modifiers)+' '+QByteArray::number(key.pressed)+' '+QByteArray::number(key.repeat)+'\n';}
-        QFile file(QString::fromUtf8(temp));bool ok=file.open(QIODevice::WriteOnly|QIODevice::Truncate);
-        if(ok){ok=::fchmod(file.handle(),0600)==0 && file.write(data)==data.size() && file.flush();file.close();}
-        if(ok)ok=::rename(temp.constData(),path.constData())==0;
-        if(!ok)QFile::remove(QString::fromUtf8(temp));
-        m_keyStatus->setText(ok?QString::fromUtf8("已保存 %1 个按键事件").arg(m_recorded.size()):QString::fromUtf8("录制保存失败"));
-    }
-    void observeSelfTestKey(bb::cascades::KeyEvent* event){
-        if(!m_keyStatus || !event)return;
-        if(m_recording){
-            bool down=event->isPressed(),repeat=down && m_pressedKeys.contains(event->keycap());
-            if(down)m_pressedKeys.insert(event->keycap());else m_pressedKeys.remove(event->keycap());
-            long long now=monotonicMilliseconds(),delta=m_recordLastTime?now-m_recordLastTime:0;m_recordLastTime=now;
-            if(delta<0)delta=0;if(delta>5000)delta=5000;
-            RecordedPhysicalKey key={(int)delta,event->keycap(),event->key(),(event->isShiftPressed()?1:0)|(event->isCtrlPressed()?2:0)|(event->isAltPressed()?4:0),down?1:0,repeat?1:0};
-            if(m_recorded.size()<256)m_recorded.append(key);else m_recordOverflow=true;
-        }
-        QString detail=QString::fromUtf8("码:%1 值:%2 Alt:%3 Shift:%4 Ctrl:%5").arg(event->keycap()).arg(event->key()).arg(event->isAltPressed()?1:0).arg(event->isShiftPressed()?1:0).arg(event->isCtrlPressed()?1:0);
-        if(event->isPressed())m_lastDown=detail;else m_lastUp=detail;
-        m_keyStatus->setText(QString::fromUtf8("按下 ")+m_lastDown+QString::fromUtf8("\n松开 ")+m_lastUp);
-    }
+
     void touched(bb::cascades::TouchEvent* event){
         if(!m_browser || !event)return;unsigned phase;
         if(!m_nativeContacts.isEmpty() && !m_deliveringNativeTouch)return;
-        static const bool scrollTrace=qgetenv("BB10_RESEARCH_SCROLL_TRACE")=="1";
-        if(m_closeLab && !event->isMove() && event->localX()>500 && event->localY()<150)
-            fprintf(stderr,"CLOSE_HOST local=%.1f/%.1f down=%d up=%d\n",event->localX(),event->localY(),event->isDown(),event->isUp());
-        if(scrollTrace){
-            char line[160];
-            int n=snprintf(line,sizeof(line),"SCROLL_TRACE stage=touch_host us=%lld down=%d up=%d cancel=%d y=%.0f\n",
-                monotonicMilliseconds()*1000,event->isDown(),event->isUp(),event->isCancel(),event->localY());
-            if(n>0 && n<(int)sizeof(line))(void)write(STDOUT_FILENO,line,n);
-        }
+
         if(m_pinchActive)return;
-        if(m_options->active() && (event->isDown() || event->isUp() || event->isCancel()))printf("OPTION_MENU page_touch_while_open down=%d up=%d cancel=%d\n",event->isDown(),event->isUp(),event->isCancel());
-        QByteArray isolated=touchIsolationPath("touch-isolation-cascades");
-        if(!isolated.isEmpty() && access(isolated.constData(),F_OK)==0){if(event->isDown())puts("TOUCH_ISOLATION cascades-only");return;}
-        /* The web view is the only source of page touches; the name is kept so
-         * lines from older packages stay distinguishable. */
-        const QObject* touchSource=sender();
-        const char* touchFrom=touchSource==(const QObject*)m_control?"view":(touchSource?"other":"direct");
+
         if(!webInteractionAllowed()){
-            if(event->isDown() || event->isCancel())printf("TOUCH_HOST blocked reason=%s owner=%s home=%d menu=%d dialog=%d foreground=%d\n",touchFrom,inputOwnerName(m_owner),m_shell?m_shell->homeVisible():-1,m_shell?m_shell->menuOpen():-1,m_dialogs->active(),applicationIsForeground());
+
             return;
         }
         const QPointF raw(event->localX(),event->localY());
@@ -3528,17 +2589,12 @@ public slots:
          * own taps alone; cancelling it here on Down prevented the paste
          * button from ever being reported by dialogservice. */
         if(event->isDown() && m_editPasteMenuSerial && m_editPasteMenuHit.contains(raw)){
-            printf("PASTE_MENU touch left to system x=%.0f y=%.0f\n",raw.x(),raw.y());
+
             return;
         }
         const long long contactNow=monotonicMilliseconds();
-        if(m_fccTest && event->isDown())
-            printf("TOUCH_TRACE host_down x=%.0f y=%.0f fcc=%d owner=%s\n",
-                raw.x(),raw.y(),m_fccSerial!=0,inputOwnerName(m_owner));
-        // Keep one translation for the whole gesture: deltas and release
-        // velocity remain in physical pixels, including near an edge.
-        if(event->isDown())m_contactBias=webBiasAt(raw);
-        const QPointF point=raw-m_contactBias;
+
+        const QPointF point=raw;
         if(event->isDown()){
             /* Decide focus before touching WebKit: the first contact on a
              * field only focuses it and must not offer paste. A cached field
@@ -3555,21 +2611,20 @@ public slots:
                 && qAbs(raw.x()-m_lastEditorTapX)<30 && qAbs(raw.y()-m_lastEditorTapY)<30;
             m_lastEditorTapDownAt=contactNow;
             m_lastEditorTapX=raw.x();m_lastEditorTapY=raw.y();
-            if(m_fccTest)printf("TOUCH_TRACE editor_state cache=%d geom=%d native=%d active=%d double=%d\n",
-                inCachedEditor,editorCaretActive,inNativeEditor,m_editorActiveAtDown,m_editorDoubleTap);
+
             if(m_fccSerial && m_fccField.contains(raw)){
                 fccNoteNativeContact();
-                printf("TOUCH_TRACE native_field_down x=%.0f y=%.0f sel=%d-%d\n",raw.x(),raw.y(),m_fccStart,m_fccEnd);
+
                 // The stock editor owns the entire contact, including its menu.
                 m_nativeFieldContact=true;
                 dismissEditorPaste();
                 return;
             }
             if(m_contact){
-                if(m_touchTrace)printf("TOUCH_HOST down_while_contact age_ms=%lld\n",monotonicMilliseconds()-m_contactStart);
+
                 endTouchGesture("missed-up");
             }
-            if(m_fccTest && m_engine->fcc_snapshot){
+            if(m_engine->fcc_snapshot){
                 // Cascades cancels the underlying contact if the overlapping
                 // native WebView is removed while dispatching its Down.
                 m_fccExitOnRelease=m_fccSerial!=0;
@@ -3611,9 +2666,7 @@ public slots:
             // The snapshot that decides the caret UI arrives after release, so
             // keep the contact length here to tell a tap from a held press.
             m_lastTapHoldMs=monotonicMilliseconds()-m_contactStart;
-            if(m_fccTest)
-                printf("TOUCH_TRACE host_up x=%.0f y=%.0f hold=%lld fcc=%d owner=%s\n",
-                    point.x(),point.y(),m_lastTapHoldMs,m_fccSerial!=0,inputOwnerName(m_owner));
+
             if(!m_pageWordTracking && m_pageWordPrepared && !m_touchMoved &&
                 monotonicMilliseconds()-m_contactStart>=500 &&
                 m_engine->page_word_status(m_browser,m_sequence)==1)
@@ -3647,7 +2700,7 @@ public slots:
             phase=3;
         }else return;
         registerIPCWakes(phase==0 || phase==1);
-        if(phase!=1 && m_touchTrace)printf("TOUCH_HOST time_ms=%lld phase=%u src=%s x=%.0f y=%.0f focused=%d moved=%d forwarded=%d owner=%s\n",monotonicMilliseconds(),phase,touchFrom,point.x(),point.y(),m_control->isFocused(),m_touchMoved,(int)m_control->forwardedInputTypes(),inputOwnerName(m_owner));
+
         const float x=phase==2 && !m_touchMoved?m_touchDownX:point.x();
         const float y=phase==2 && !m_touchMoved?m_touchDownY:point.y();
         if(m_engine->timedTouch){
@@ -3672,11 +2725,7 @@ public slots:
             }
             if(m_deliveringNativeTouch && m_nativeTouchTime>=0)
                 sample=qBound(m_contactLastSample,m_nativeTouchTime,now);
-            if(scrollTrace){
-                char line[144];
-                int n=snprintf(line,sizeof(line),"SCROLL_TRACE stage=contact_clock phase=%u sample_ms=%lld delivery_ms=%lld\n",phase,sample,now);
-                if(n>0 && n<(int)sizeof(line))(void)write(STDOUT_FILENO,line,n);
-            }
+
             m_contactLastSample=sample;
             m_engine->timedTouch(m_browser,phase,m_sequence,x,y,(unsigned)sample);
         }else m_engine->touch(m_browser,phase,m_sequence,x,y);
@@ -3684,7 +2733,7 @@ public slots:
             m_touchLastX=x;m_touchLastY=y;
             finishFccPageTouch(!m_touchMoved);
         }
-        if(phase==2 && m_fccTest){
+        if(phase==2){
             /* Cascades can deliver a tiny Move even for a stationary tap.
              * Use the actual down/up distance for the editor snapshot; the
              * separate m_touchMoved flag still governs page scrolling. */
@@ -3693,8 +2742,7 @@ public slots:
                 m_fccPending=m_fccTapSerial;
                 m_fccRequestAt=monotonicMilliseconds()+95;
                 m_fccFocusDeadline=m_fccRequestAt+550;
-                if(m_touchTrace)printf("TOUCH_TRACE snapshot_queued serial=%u dx=%.0f dy=%.0f moved=%d\n",
-                    m_fccPending,tapDx,tapDy,m_touchMoved);
+
             }
         }
         if(phase>=2 && m_pageFocusAfterTouch){
@@ -3753,8 +2801,7 @@ public slots:
         if(!m_pinchPreviewAttempted){
             m_pinchPreviewAttempted=true;
             m_pinchPreview=m_engine->magnification_ready && capturePinchPreview();
-            if(qgetenv("BB10_RESEARCH_SCROLL_TRACE")=="1")
-                printf("SCROLL_TRACE stage=pinch_capture ok=%d\n",int(m_pinchPreview));
+
         }
         if(m_pinchPreview){
             m_shell->scalePinchPreview(scale/m_pinchScale);
@@ -3783,8 +2830,7 @@ public slots:
             pinchCancelled();
             return;
         }
-        if(m_touchTrace || m_closeLab)printf("PAGE_ZOOM visual scale=%.3f start=%.3f preview_updates=%u commits=1\n",
-            m_pinchTarget,m_pinchScale,m_pinchSamples);
+
         if(m_pinchPreview){
             m_pinchReleased=monotonicMilliseconds();
         }
@@ -3813,7 +2859,7 @@ public slots:
         }
         if(m_pinchReleased && m_engine->frames(m_browser)!=m_pinchFrames &&
            m_engine->magnification_ready(m_browser)){
-            if(m_touchTrace || m_closeLab)printf("PAGE_ZOOM handoff elapsed_ms=%lld frame=1\n",monotonicMilliseconds()-m_pinchReleased);
+
             pinchCancelled();
         }
     }
@@ -3864,8 +2910,7 @@ public slots:
         }
         m_shell->setPinchPreviewBacking(image,m_pinchBackingRect,m_pinchAnchor);
         m_shell->scalePinchPreview(m_pinchTarget/m_pinchScale);
-        if(m_touchTrace || m_closeLab)printf("PAGE_ZOOM backing region=%d,%d %dx%d pixels=%dx%d\n",
-            m_pinchBackingRect.x(),m_pinchBackingRect.y(),m_pinchBackingRect.width(),m_pinchBackingRect.height(),width,height);
+
     }
     bool capturePinchPreview()
     {
@@ -3890,18 +2935,8 @@ public slots:
         return true;
     }
     void keyed(bb::cascades::KeyEvent* event){
-        if(!event)return;bool trace=m_focusProbe && ((unsigned)event->keycap()==KEYCODE_RETURN || event->key()==13);
-        if(trace)printf("TRACE view key pressed=%d cap=%u key=%u alt=%d ctrl=%d shift=%d view_focused=%d address_focused=%d accepted=%d\n",event->isPressed(),(unsigned)event->keycap(),(unsigned)event->key(),event->isAltPressed(),event->isCtrlPressed(),event->isShiftPressed(),m_control->isFocused(),m_address->isFocused(),event->isAccepted());
-        if(m_focusProbe && ((unsigned)event->keycap()==KEYCODE_LEFT_ALT || (unsigned)event->keycap()==KEYCODE_RIGHT_ALT))
-            printf("TRACE view ALT key pressed=%d alt=%d view_focused=%d accepted=%d\n",event->isPressed(),event->isAltPressed(),m_control->isFocused(),event->isAccepted());
-        if(m_focusProbe && qgetenv("BB10_RESEARCH_IMF_PHYSICAL_KEYS")=="1"){
-            unsigned cap=(unsigned)event->keycap(),symbol=(unsigned)event->key();
-            bool alpha0=(cap>='a' && cap<='z') || (cap>='A' && cap<='Z');
-            bool alpha1=(symbol>='a' && symbol<='z') || (symbol>='A' && symbol<='Z');
-            if(alpha0 || alpha1)printf("TRACE web letter_shape pressed=%d alpha0=%d alpha1=%d same_fold=%d upper0=%d upper1=%d\n",event->isPressed(),alpha0,alpha1,alpha0 && alpha1 && ((cap|32u)==(symbol|32u)),cap>='A' && cap<='Z',symbol>='A' && symbol<='Z');
-        }
-        /* Content-free diagnostic: that a key arrived, never which key. */
-        if(m_touchTrace)printf("KEY_HOST source=%s pressed=%d view_focused=%d address_focused=%d accepted=%d\n",m_keyFromPage?"page":"view",event->isPressed(),m_control->isFocused(),m_address?m_address->isFocused():-1,event->isAccepted());
+        if(!event)return;
+
         /* Single delivery point: keys reach the page only while the page owns
          * input. The page-level listener exists for keys that bubbled up from
          * another control, so it must not act while the address bar, a dialog
@@ -3910,41 +2945,15 @@ public slots:
            (m_control->isFocused() || (m_keyFromPage && m_address && !m_address->isFocused())))
             setInputOwner(OwnerWeb,"key-autopromote");
         if(!m_browser || !webInteractionAllowed() || m_owner!=OwnerWeb){
-            if(m_touchTrace && !m_keyFromPage)printf("KEY_HOST dropped reason=not-web-owner owner=%s\n",inputOwnerName(m_owner));
+
             return;
         }
         restoreFccIme();
-        /* Keys can arrive from two paths: the page's own Screen window (engine
-         * poll) and this Cascades listener. BB10_RESEARCH_KEY_SINGLE_PATH=1
-         * suppresses the listener copy, so the device test can measure whether
-         * a key is delivered twice instead of guessing. Default keeps the
-         * listener as a fallback. */
-        if(m_singleKeyPath && !m_keyFromPage && m_control->forwardedInputTypes()==InputType::Keyboard){
-            if(m_touchTrace)printf("KEY_HOST path=cascades-suppressed forwarded=1\n");
-            event->accept();return;
-        }
+
         if(!m_control->isFocused() && !(m_keyFromPage && m_shell && !m_address->isFocused()))return;
         /* Remember what is held, so a focus change can release it. */
         if(event->isPressed())m_downKeys.insert((unsigned)event->keycap());else m_downKeys.remove((unsigned)event->keycap());
-        if(m_focusProbe && qgetenv("BB10_RESEARCH_IMF_ALT_EXPERIMENT")=="1" && ((unsigned)event->keycap()==KEYCODE_LEFT_ALT || (unsigned)event->keycap()==KEYCODE_RIGHT_ALT)){
-            unsigned qnxModifiers=(event->isShiftPressed()?1u:0u)|(event->isCtrlPressed()?2u:0u)|(event->isAltPressed()?4u:0u);
-            if(m_engine->screen_note_alt && m_engine->screen_note_alt(m_browser,event->isPressed()?1:0))qnxModifiers=event->isPressed()?(qnxModifiers|4u):(qnxModifiers&~4u);
-            int sent=m_engine->native_modifier_fixture && m_engine->native_modifier_fixture(m_browser,event->isPressed()?1:0,(unsigned)event->keycap(),qnxModifiers);
-            printf("TRACE IMF modifier dispatched pressed=%d transfer=%d\n",event->isPressed(),sent);
-            if(sent){event->accept();return;}
-        }
-        if(m_focusProbe && qgetenv("BB10_RESEARCH_IMF_ALT_EXPERIMENT")=="1" && (unsigned)event->keycap()==KEYCODE_RETURN && event->key()==13){
-            int screenPending=m_engine->screen_alt_enter_pending?m_engine->screen_alt_enter_pending(m_browser):-1;
-            bool pending=screenPending>=0?!!screenPending:m_altExperimentDown;
-            if(event->isPressed() && pending){event->accept();return;}
-            if((event->isPressed() && (event->isAltPressed() || (m_engine->screen_alt_held && m_engine->screen_alt_held(m_browser)))) || (!event->isPressed() && pending)){
-                int sent=m_engine->native_alt_fixture && m_engine->native_alt_fixture(m_browser,event->isPressed()?1:0);
-                printf("TRACE IMF ALT dispatched pressed=%d transfer=%d\n",event->isPressed(),sent);
-                if(event->isPressed())m_altExperimentDown=sent;else m_altExperimentDown=false;
-                if(screenPending>=0 && m_engine->screen_note_alt_enter)m_engine->screen_note_alt_enter(m_browser,event->isPressed()?1:0,sent);
-                if(sent || !event->isPressed()){event->accept();return;}
-            }
-        }
+
         unsigned modifiers=(event->isCtrlPressed()?1u:0u)|(event->isShiftPressed()?2u:0u)|(event->isAltPressed()?4u:0u);
         /* The IME owns physical keys whenever it is running. This listener is
          * the fallback for keys that never reach the view's own Screen queue
@@ -3962,15 +2971,15 @@ public slots:
             if(translated.size()==1 && translated.at(0)>=QLatin1Char('0') && translated.at(0)<=QLatin1Char('9'))
                 symbol=translated.at(0).unicode();
         }
-        if(qgetenv("BB10_RESEARCH_IMF_PHYSICAL_KEYS")=="1"){
+        {
             unsigned qnxModifiers=(event->isShiftPressed()?1u:0u)|(event->isCtrlPressed()?2u:0u)|(event->isAltPressed()?4u:0u);
-            int sent=m_engine->physical_key_fixture && m_engine->physical_key_fixture(m_browser,event->isPressed()?1:0,(unsigned)event->keycap(),symbol,qnxModifiers,modifiers);
-            if(m_touchTrace)printf("KEY_HOST imf posted=%d\n",sent);
+            int sent=m_engine->physical_key && m_engine->physical_key(m_browser,event->isPressed()?1:0,(unsigned)event->keycap(),symbol,qnxModifiers,modifiers);
+
             if(sent){event->accept();return;}
         }
         int handled=m_engine->qnx_key(m_browser,event->isPressed(),(unsigned)event->keycap(),symbol,modifiers);
-        if(m_touchTrace)printf("KEY_HOST forwarded handled=%d\n",handled);
-        if(handled)event->accept();if(trace)printf("TRACE view key bridge_handled=%d accepted=%d\n",handled,event->isAccepted());
+
+        if(handled)event->accept();
     }
     /* Page-level listener: receives keys that bubble up from whichever
      * control has focus. Skip events the web view listener already took. */
@@ -3982,7 +2991,7 @@ public slots:
         QByteArray utf8=text.toUtf8();
         if(!m_browser || !m_engine->dialog_respond || !m_engine->dialog_respond(m_browser,serial,accepted?1:0,utf8.constData(),suppress?1:0))
             printf("SCRIPT_DIALOG stale answer serial=%u\n",serial);
-        else printf("SCRIPT_DIALOG answered serial=%u accepted=%d suppress=%d\n",serial,accepted,suppress);
+
     }
     void optionMenuChosen(unsigned serial,int index){
         if(!m_browser || !m_engine->option_respond)return;
@@ -3990,13 +2999,13 @@ public slots:
         /* The engine rejects disabled rows and group headers; close the popup
          * instead of leaving the page waiting for an answer. */
         if(!ok && index!=-1)ok=m_engine->option_respond(m_browser,serial,-1)!=0;
-        printf("OPTION_MENU answered serial=%u chosen=%d applied=%d\n",serial,index,ok);
+
     }
     /* A <select> popup keeps the page focused: the element stays the
      * focused control while the native list is open, as with other ports'
      * pickers. Removing web focus here would blur the page. */
     void optionMenuActive(bool active){
-        printf("OPTION_MENU active=%d web_focus_unchanged=1\n",active);
+
         if(active){setInputOwner(OwnerPanel,"option-open");return;}
         if(m_dialogs->active() || (m_downloads && m_downloads->active()))return;
         if(m_shell && m_shell->homeVisible())return;
@@ -4012,7 +3021,7 @@ public slots:
         if(m_control->isFocused())setInputOwner(OwnerWeb,"dialog-closed");
         else if(m_shell)m_control->requestFocus();
     }
-    void suspendWebFocus(){setInputOwner(OwnerBackground,"lifecycle-suspend");if(m_browser && m_engine->focus){m_altExperimentDown=false;m_engine->focus(m_browser,0);if(m_focusProbe)puts("TRACE web lifecycle focus=0");}}
+    void suspendWebFocus(){setInputOwner(OwnerBackground,"lifecycle-suspend");if(m_browser && m_engine->focus){m_engine->focus(m_browser,0);}}
     void resumeWebFocus(){
         if(!m_browser)return;
         if(!applicationIsForeground())return;
@@ -4020,26 +3029,56 @@ public slots:
         if(m_dialogs->active() || (m_downloads && m_downloads->active()))return;
         setInputOwner(OwnerWeb,"lifecycle-resume");
         if(m_engine->focus && m_control->isFocused())m_engine->focus(m_browser,1);
-        if(m_focusProbe)puts("TRACE web lifecycle focus=1");
+
     }
-    void traceViewFocus(bool focused){if(m_focusProbe){if(!focused)m_altExperimentDown=false;printf("TRACE view focused=%d\n",focused);if(qgetenv("BB10_RESEARCH_SNAPSHOT_EDITOR_PROBE")=="1"){if(focused)resumeWebFocus();else suspendWebFocus();}}}
-    void traceAddressFocus(bool focused){if(m_focusProbe)printf("TRACE address focused=%d\n",focused);}
-    void traceAddressSubmit(){if(m_focusProbe)printf("TRACE address submitted view_focused=%d address_focused=%d\n",m_control->isFocused(),m_address->isFocused());}
-    void tracePageKey(bb::cascades::KeyEvent* event){if(m_focusProbe && event && ((unsigned)event->keycap()==KEYCODE_RETURN || event->key()==13))printf("TRACE page key pressed=%d cap=%u key=%u view_focused=%d address_focused=%d accepted=%d\n",event->isPressed(),(unsigned)event->keycap(),(unsigned)event->key(),m_control->isFocused(),m_address->isFocused(),event->isAccepted());}
+
 private:
-    Engine* m_engine;BB10ScriptDialogPresenter* m_dialogs;BB10OptionMenuPresenter* m_options;ForeignWindowControl* m_control;TextField* m_address;Button* m_mode;BB10BrowserShell* m_shell;QByteArray m_pendingUri,m_pendingHtml,m_exitRecoveryHtml,m_searchTemplate;unsigned m_failureSerial=0,m_recordedCommit=0;bool m_errorPageShown=false;BB10LibraryController* m_library=0;BB10TabList* m_tabs=bb10_tab_list_new();bool m_activeTabHasPage=false,m_restoreLoad=false;unsigned m_newWindowSerial=0;unsigned m_blockedSeen=0;QString m_blockedNotice;unsigned m_unwrapSeen=0;bool m_keyFromPage=false;bool m_touchMoved=false;float m_touchDownX=0,m_touchDownY=0;bool m_touchTrace=qgetenv("BB10_RESEARCH_TOUCH_TRACE")=="1";bool m_wasLoading=false;long long m_loadStart=0;bool m_dialogFixturePending=false,m_dialogFixture=false;bool m_shellFrameReported=false;unsigned m_shellCapabilities=0;int m_shellHistoryPhase=-1;long long m_shellHistoryDeadline=0;int m_exitRecoveryPhase=-1,m_exitDriverPhase=-1;long long m_exitRecoveryDeadline=0,m_exitDriverDeadline=0;bool m_cursorWaitReported=false,m_cursorBeginReported=false;Label* m_keyStatus;Button* m_recordButton;TextField* m_nativeTest;QString m_lastDown,m_lastUp;QVector<RecordedPhysicalKey> m_recorded;QSet<int> m_pressedKeys;bool m_recording,m_recordOverflow;long long m_recordLastTime;void* m_browser;void* m_asyncQueue;QTimer* m_timer;QRectF m_frame;bool m_selftest;bool m_httpsTest;bool m_tapTest;bool m_focusProbe;bool m_asyncTest;bool m_modeTest;int m_perfTest;bool m_idleTest;bool m_routeActive;bool m_desktop;bool m_attached;bool m_failed;bool m_contact;bool m_focusObserved;bool m_submitObserved;bool m_foregroundPerfStarted;bool m_nativeInputObserved;bool m_altExperimentDown;unsigned m_altCallbackCount,m_sequence;int m_testPhase;unsigned m_testFrames;unsigned m_mobileWidth;long long m_tapStart,m_cpuStart;InputOwner m_owner;const char* m_ownerReason;long long m_contactStart;unsigned m_gestureAborts;float m_touchLastX,m_touchLastY;QSet<unsigned> m_downKeys;bool m_singleKeyPath=qgetenv("BB10_RESEARCH_KEY_SINGLE_PATH")=="1";
-    quint64 m_selectionMarkerIdentifier=0;
+    Engine* m_engine;
+    BB10ScriptDialogPresenter* m_dialogs;
+    BB10OptionMenuPresenter* m_options;
+    ForeignWindowControl* m_control;
+    TextField* m_address;
+    Button* m_mode;
+    BB10BrowserShell* m_shell;
+    QByteArray m_pendingUri,m_pendingHtml,m_searchTemplate;
+    unsigned m_failureSerial=0,m_recordedCommit=0;
+    bool m_errorPageShown=false;
+    BB10LibraryController* m_library=0;
+    BB10TabList* m_tabs=bb10_tab_list_new();
+    bool m_activeTabHasPage=false,m_restoreLoad=false;
+    unsigned m_newWindowSerial=0;
+    unsigned m_blockedSeen=0;
+    QString m_blockedNotice;
+    unsigned m_unwrapSeen=0;
+    bool m_keyFromPage=false;
+    bool m_touchMoved=false;
+    float m_touchDownX=0,m_touchDownY=0;
+    bool m_wasLoading=false;
+
+    unsigned m_shellCapabilities=0;
+    void* m_browser;
+    QTimer* m_timer;
+    QRectF m_frame;
+    bool m_desktop;
+    bool m_attached;
+    bool m_failed;
+    bool m_contact;
+    unsigned m_sequence;
+    InputOwner m_owner;
+
+    long long m_contactStart;
+
+    float m_touchLastX,m_touchLastY;
+    QSet<unsigned> m_downKeys;
+
     BB10BrowserDownloads* m_downloads=0;
-    bool m_scrollFixturePending=!qgetenv("SANDBOX").isEmpty() && access((qgetenv("SANDBOX")+"/data/bb10-browser/scroll-fixture.flag").constData(),R_OK)==0;
+
     BB10TabList* m_normalTabs=0;
     unsigned m_sessionGeneration=0;
     bool m_switchingSession=false;
     bool m_restoreAfterAttach=false;
     screen_window_t m_sessionWindow=0;
-    const bool m_fccTest=qgetenv("BB10_RESEARCH_FCC_LAYER")=="1";
-    const bool m_fccBridgeSelftest=m_fccTest && QFile::exists(
-        QString::fromLocal8Bit(qgetenv("SANDBOX"))+QLatin1String("/data/fcc-bridge-selftest"));
-    int m_fccBridgePhase=0;
+
     bool m_fccConnected=false,m_fccBrowserPrimed=false,m_fccNativeContact=false,m_fccExitOnRelease=false;
     unsigned m_fccWaitingForView=0;
     bool m_pageGripAssetChecked=false,m_pageGripAssetAvailable=false;
@@ -4055,10 +3094,10 @@ private:
     QPoint m_pageGripTarget,m_pageGripLastScreen;
     bb::MemoryInfo* m_memoryInfo=0;
     unsigned m_framesBeforeInitialCommit=0;
-    const bool m_navigationTiming=!qgetenv("BB10_RESEARCH_NAV_TRACE").isEmpty();
+
     int m_pageGripSide=-1;
     bool m_pageGripDirect=false,m_pageGripWaiting=false,m_pageGripDirty=false,m_pageGripReleased=false;
-    bool m_pageGripTrace=access("data/bb10-browser/grip-trace.flag",R_OK)==0;
+
     bb::PpsObject* m_pageWordMenu=0;
     QRectF m_pageWordMenuAnchor;
     QByteArray m_pageWordMenuId;
@@ -4121,17 +3160,9 @@ private:
     unsigned m_pinchCommit=0,m_pinchFrames=0,m_pinchSamples=0;
     QAtomicInt m_touchReplyWakePosted;
     QEvent::Type m_touchReplyWakeType=static_cast<QEvent::Type>(QEvent::registerEventType());
-    int m_labPinchStep=-1;
-    int m_targetFixtureIndex=-1;
-    bool m_closeLab=false;
-    bool m_scrollLabInlineIPC=false;
-    bool m_scrollLabDownFirst=false,m_followFullDragBatch=false;
-    unsigned m_fullDragBatches=0;
+
     bool m_frameWakeEnabled=false,m_frameWakeRegistered=false;
-    bool m_touchReplyWakeEnabled=qgetenv("BB10_RESEARCH_TOUCH_REPLY_WAKE")=="1",m_touchReplyWakeRegistered=false;
-    QTimer* m_scrollLabTimer=0;
-    long long m_scrollLabStart=-1;
-    unsigned m_scrollLabCommit=0;
+
     bool m_enginePumpQueued=false;
     bool m_inEnginePump=false;
     bool m_nativeTouchEnabled=false,m_nativeMultiTouch=false,m_nativePinchBlocked=false,m_deliveringNativeTouch=false;
@@ -4142,11 +3173,10 @@ private:
     long long m_nativeTouchTime=-1,m_nativeTouchSince=0;
     QHash<int,QSocketNotifier*> m_engineReaders;
     QTime m_contactClock;
-    QScopedPointer<ScreenTouchTrace> m_screenTouchTrace;
+
     long long m_contactClockAnchor=0;
     long long m_contactLastSample=0;
-    const QPoint m_webTouchBias=readWebTouchBias();
-    QPointF m_contactBias;
+
     unsigned m_touchSlop=16;
     unsigned m_pinchSnapshotSerial=0,m_nextPinchSnapshot=0;
     double m_pinchDistance=0,m_pinchScale=1,m_pinchTarget=1;
@@ -4170,86 +3200,28 @@ private:
 extern "C" __attribute__((visibility("default"))) int bb10_modern_research_gui_run(int argc,char** argv,const char* library)
 {
     Application application(argc,argv);
-    /* Set before anything can spawn a web process: BB10_RESEARCH_SELFTEST wins,
-     * otherwise the sandbox file, exactly like the mode switch below. */
-    {
-        QByteArray mode=qgetenv("BB10_RESEARCH_SELFTEST");
-        if(mode.isEmpty()){
-            QFile file(QString::fromLocal8Bit(qgetenv("HOME"))+QLatin1String("/bb10-browser/selftest.txt"));
-            if(file.open(QIODevice::ReadOnly))mode=file.readLine().trimmed();
-        }
-        if(mode=="selection")setenv("BB10_RESEARCH_SELECTION_TRACE","1",1);
-    }
+
     /* UI language: zh_CN translation or English source strings. The
      * bootstrap passes the packaged directory; fall back to the standard
      * relative asset path of a BB10 app. */
     QByteArray translationDir=qgetenv("BB10_BROWSER_TRANSLATIONS");
     BB10BrowserTranslations* translations=new BB10BrowserTranslations(translationDir.isEmpty()?QString::fromLatin1("app/native/assets/translations"):QString::fromLocal8Bit(translationDir),&application);
     Engine engine;if(!engine.open(library)){puts("FAIL research engine symbols");return 2;}
-    if(argc>1 && !strcmp(argv[1],"--self-test-underline-api"))return testUnderlineAPI(engine.library);
-    if(argc>1 && !strcmp(argv[1],"--self-test-tls-distrust")){
-        int (*test)(void)=reinterpret_cast<int(*)(void)>(dlsym(engine.library,"bb10_research_browser_probe_tls_distrust_fixture"));
-        if(!test || !test()){puts("FAIL sandbox distrust-after certificate fixture");return 34;}
-        puts("PASS sandbox synthetic distrust-after and wrong-host validation; no network or release store");return 0;
-    }
-    if(argc>1 && !strcmp(argv[1],"--self-test-tls-multistore")){
-        int (*test)(void)=reinterpret_cast<int(*)(void)>(dlsym(engine.library,"bb10_research_browser_probe_tls_multistore_fixture"));
-        if(!test || !test()){puts("FAIL sandbox synthetic multistore enumeration");return 35;}
-        puts("PASS sandbox synthetic multistore count and selected CA; no cutoff or network tested");return 0;
-    }
+
     ForeignWindowControl* view=ForeignWindowControl::create().windowId("bb10-modern-research-view");
     view->setFocusPolicy(FocusPolicy::KeyAndTouch);
     view->setHorizontalAlignment(HorizontalAlignment::Fill);view->setVerticalAlignment(VerticalAlignment::Fill);
     view->setLayoutProperties(StackLayoutProperties::create().spaceQuota(1));
-    TextField* address=TextField::create().hintText(QCoreApplication::translate("ResearchHost","Enter address"));address->setInputMode(TextFieldInputMode::Url);
-    address->setMinWidth(0);
-    /* Hardware Enter must stay with the focused web view; address focus is
-     * requested by tapping the address field. */
-    address->setFocusPolicy(FocusPolicy::Touch);
-    address->setLayoutProperties(StackLayoutProperties::create().spaceQuota(1));
-    Button* go=Button::create().text(QCoreApplication::translate("ResearchHost","Go"));
-    Button* back=Button::create().text(QCoreApplication::translate("ResearchHost","Back"));
-    go->setMinWidth(0);go->setPreferredWidth(110);
-    back->setMinWidth(0);back->setPreferredWidth(110);
-    Button* forward=Button::create().text(QCoreApplication::translate("ResearchHost","Forward"));
-    Button* reload=Button::create().text(QCoreApplication::translate("ResearchHost","Reload"));
-    Button* mode=Button::create().text(QCoreApplication::translate("ResearchHost","Desktop Version"));
-    if(!engine.set_desktop || !engine.has_reloadable_uri)mode->setEnabled(false);
-    Container* toolbar=Container::create().layout(StackLayout::create().orientation(LayoutOrientation::LeftToRight));toolbar->add(back);toolbar->add(address);toolbar->add(go);
-    Container* actions=Container::create().layout(StackLayout::create().orientation(LayoutOrientation::LeftToRight));actions->add(forward);actions->add(reload);actions->add(mode);
-    bool cursorFixture=qgetenv("BB10_RESEARCH_CURSOR_FIXTURE")=="1";
-    bool keySelfTest=qgetenv("BB10_RESEARCH_KEY_SELFTEST")=="1" && !cursorFixture;
-    bool useBrowserShell=!keySelfTest && argc==1 && qgetenv("BB10_RESEARCH_BROWSER_SHELL")=="1";
-    if(useBrowserShell && (!engine.loading || !engine.failed || !engine.uri)){puts("FAIL research shell engine status symbols");return 4;}
-    BB10BrowserShell* shell=useBrowserShell?new BB10BrowserShell(view,&application):0;
+
+    if((!engine.loading || !engine.failed || !engine.uri)){puts("FAIL research shell engine status symbols");return 4;}
+    BB10BrowserShell* shell=new BB10BrowserShell(view,&application);
     if(shell && !shell->isValid()){puts("FAIL experimental browser shell construction");return 5;}
     if(shell && !QObject::connect(translations,SIGNAL(languageChanged()),shell,SLOT(retranslate()))){puts("FAIL language change connection");return 5;}
-    TextField* nativeTest=0;Label* keyStatus=0;Button* clearTest=0;Button* recordTest=0;
-    Container* root=Container::create();if(!shell)root->add(view);
-    if(keySelfTest){
-        nativeTest=TextField::create().hintText(QString::fromUtf8("系统原生输入框"));nativeTest->setFocusPolicy(FocusPolicy::Touch);
-        keyStatus=Label::create().text(QString::fromUtf8("按键：等待输入"));keyStatus->setMultiline(true);
-        clearTest=Button::create().text(QString::fromUtf8("清空测试"));
-        recordTest=Button::create().text(QString::fromUtf8("开始录制"));
-        Container* testActions=Container::create().layout(StackLayout::create().orientation(LayoutOrientation::LeftToRight));testActions->add(recordTest);testActions->add(clearTest);
-        root->add(nativeTest);root->add(keyStatus);root->add(testActions);
-    }else{root->add(toolbar);root->add(actions);}
-    if(shell){delete root;root=0;address=shell->addressField();mode=0;}
-    bool httpsTest=argc>1 && !strcmp(argv[1],"--self-test-https");
-    bool tapTest=argc>1 && !strcmp(argv[1],"--self-test-tap");
-    bool focusProbe=argc>1 && !strcmp(argv[1],"--manual-focus-test");
-    bool asyncTest=argc>1 && !strcmp(argv[1],"--self-test-async-ime");
-    bool modeTest=argc>1 && !strcmp(argv[1],"--self-test-display-mode");
-    int perfTest=argc>1 && !strcmp(argv[1],"--self-test-pump-comparison")?2:(argc>1 && !strcmp(argv[1],"--self-test-scroll-perf")?1:0);
-    bool idleTest=argc>1 && !strcmp(argv[1],"--self-test-idle-perf");
-    bool selftest=httpsTest || tapTest || asyncTest || modeTest || perfTest || idleTest || (argc>1 && !strcmp(argv[1],"--self-test"));
-    if(asyncTest && (!engine.ime_update || !engine.ime_commit || !engine.async_ime_open || !engine.async_ime_close || !engine.ime_route_register || !engine.ime_route_post || !engine.ime_route_retire)){puts("FAIL async IME symbols");return 4;}
-    if(cursorFixture && !engine.imf_cursor_fixture){puts("FAIL cursor fixture symbol");return 4;}
-    if(qgetenv("BB10_RESEARCH_IME_STYLE_FIXTURE")=="1" && !engine.ime_style_fixture){puts("FAIL style fixture symbol");return 4;}
-    if(modeTest && (!engine.set_desktop || !engine.has_reloadable_uri)){puts("FAIL display mode symbols");return 4;}
-    ResearchHost* host=new ResearchHost(&engine,view,address,mode,selftest,httpsTest,tapTest,focusProbe,asyncTest,modeTest,perfTest,idleTest,&application);
+
+    ResearchHost* host=new ResearchHost(&engine,view,shell->addressField(),&application);
+    TextField* address=shell->addressField();
     if(shell){host->configureBrowserShell(shell);host->configureDownloads(shell);}
-    if(keySelfTest)host->configureKeySelfTest(nativeTest,keyStatus,recordTest);
+
     KeyListener* keys=new KeyListener();view->addKeyListener(keys);
     LayoutUpdateHandler* layout=new LayoutUpdateHandler(view);
     /* Name every failed connection: a silent false here used to abort the whole
@@ -4272,14 +3244,9 @@ extern "C" __attribute__((visibility("default"))) int bb10_modern_research_gui_r
         link(QObject::connect(pinch,SIGNAL(pinchEnded(bb::cascades::PinchEvent*)),host,SLOT(pinchEnded(bb::cascades::PinchEvent*))),"view pinch end");
         link(QObject::connect(pinch,SIGNAL(pinchCancelled()),host,SLOT(cascadesPinchCancelled())),"view pinch cancel");
     }
-    if(keySelfTest)link(QObject::connect(keys,SIGNAL(keyEvent(bb::cascades::KeyEvent*)),host,SLOT(observeSelfTestKey(bb::cascades::KeyEvent*))),"selftest keys");
+
     link(QObject::connect(keys,SIGNAL(keyEvent(bb::cascades::KeyEvent*)),host,SLOT(keyed(bb::cascades::KeyEvent*))),"view keys");
-    if(keySelfTest){
-        KeyListener* nativeKeys=new KeyListener();nativeTest->addKeyListener(nativeKeys);
-        link(QObject::connect(nativeKeys,SIGNAL(keyEvent(bb::cascades::KeyEvent*)),host,SLOT(observeSelfTestKey(bb::cascades::KeyEvent*))),"native test keys");
-        link(QObject::connect(clearTest,SIGNAL(clicked()),host,SLOT(clearKeySelfTest())),"clear test");
-        link(QObject::connect(recordTest,SIGNAL(clicked()),host,SLOT(toggleKeyRecording())),"record test");
-    }
+
     if(shell){
         link(QObject::connect(shell,SIGNAL(navigateRequested(QString)),host,SLOT(navigateText(QString))),"shell navigate");
         link(QObject::connect(shell,SIGNAL(homeRequested()),host,SLOT(shellHome())),"shell home");
@@ -4331,37 +3298,19 @@ extern "C" __attribute__((visibility("default"))) int bb10_modern_research_gui_r
         host->setSearchTemplate(translations->language()==QLatin1String("zh_CN")?QByteArray("https://www.baidu.com/s?wd=%s"):QByteArray("https://www.bing.com/search?q=%s"));
         host->configurePageWordNative();
         host->applyInitialShellState();
-    }else{
-        link(QObject::connect(go,SIGNAL(clicked()),host,SLOT(navigate())),"go");
-        link(QObject::connect(back,SIGNAL(clicked()),host,SLOT(back())),"back");
-        link(QObject::connect(forward,SIGNAL(clicked()),host,SLOT(forward())),"forward");
-        link(QObject::connect(reload,SIGNAL(clicked()),host,SLOT(reload())),"reload");
-        link(QObject::connect(mode,SIGNAL(clicked()),host,SLOT(toggleDesktop())),"mode");
-        link(QObject::connect(address->input(),SIGNAL(submitted(bb::cascades::AbstractTextControl*)),host,SLOT(navigate())),"address submit");
     }
-    Page* page=shell?shell->page():Page::create().content(root);
+
+    Page* page=shell->page();
     if(shell){
         KeyListener* shellPageKeys=new KeyListener();page->addKeyListener(shellPageKeys);
         link(QObject::connect(shellPageKeys,SIGNAL(keyEvent(bb::cascades::KeyEvent*)),host,SLOT(keyedOnPage(bb::cascades::KeyEvent*))),"page keys");
     }
-    if(focusProbe){
-        KeyListener* pageKeys=new KeyListener();page->addKeyListener(pageKeys);
-        link(QObject::connect(pageKeys,SIGNAL(keyEvent(bb::cascades::KeyEvent*)),host,SLOT(tracePageKey(bb::cascades::KeyEvent*))),"probe page keys");
-        link(QObject::connect(view,SIGNAL(focusedChanged(bool)),host,SLOT(traceViewFocus(bool))),"probe view focus");
-        link(QObject::connect(address,SIGNAL(focusedChanged(bool)),host,SLOT(traceAddressFocus(bool))),"probe address focus");
-        link(QObject::connect(address->input(),SIGNAL(submitted(bb::cascades::AbstractTextControl*)),host,SLOT(traceAddressSubmit())),"probe address submit");
-    }
+
     if(!ok){puts("FAIL research host signal binding");return 3;}
     // Cascades enables the top-edge menu gesture even when no Menu is installed.
     if(shell)application.setMenuEnabled(false);
     application.setScene(page);
-    if(shell)printf("RESEARCH browser shell scene installed; interaction unverified menu_enabled=%d\n",application.isMenuEnabled());
-    if((keySelfTest || cursorFixture || qgetenv("BB10_RESEARCH_FCC_LAYER")=="1" || qgetenv("BB10_RESEARCH_KEEP_AWAKE")=="1") && application.mainWindow()){
-        application.mainWindow()->setScreenIdleMode(bb::cascades::ScreenIdleMode::KeepAwake);
-        printf("RESEARCH screen_idle_keep_awake=%d\n",application.mainWindow()->screenIdleMode()==bb::cascades::ScreenIdleMode::KeepAwake);
-    }
-    if(keySelfTest)QTimer::singleShot(2500,host,SLOT(focusNativeSelfTest()));
-    if(focusProbe && !keySelfTest)QTimer::singleShot(150000,QCoreApplication::instance(),SLOT(quit()));
+
     int result=Application::exec();delete host;return result;
 }
 #include "modern-cascades-host.moc"

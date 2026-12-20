@@ -9,10 +9,12 @@ flags=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-fra
     -I../src -I../src/browser-shell)
 if [[ -n ${SQLITE_INCLUDE:-} ]]; then flags+=("-I$SQLITE_INCLUDE"); fi
 read -ra glib <<< "$(pkg-config --cflags --libs glib-2.0)"
-for unit in address-input tab-list script-dialog clipboard ime-offsets ime-key-ledger ime-composition-barrier; do
+for unit in address-input tab-list script-dialog clipboard ime-offsets ime-key-ledger; do
     "$cc" "${flags[@]}" "$unit-host-test.c" "../src/bb10-$unit.c" "${glib[@]}" -o "$tmp/$unit"
     "$tmp/$unit"
 done
+"$cc" "${flags[@]}" ime-session-host-test.c ../src/bb10-ime-{session-registry,dispatch,editor-snapshot}.c "${glib[@]}" -o "$tmp/ime-session"
+"$tmp/ime-session"
 shell=../src/browser-shell
 "$cc" "${flags[@]}" test-browser-shell-action-policy.c -o "$tmp/policy"
 "$tmp/policy"

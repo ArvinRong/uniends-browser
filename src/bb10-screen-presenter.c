@@ -5,12 +5,10 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
-#include "bb10-loop-profile.h"
 
 struct GPUChild { struct GPUChild* next; screen_window_t window; char name[80]; };
-struct BB10ScreenPresenter { screen_context_t context; screen_window_t window; screen_event_t key_event; screen_window_t gpu_child; struct GPUChild* children; char wanted_child[80]; screen_pixmap_t capture; int native_frame,capture_width,capture_height; int width,height,buffer_width,buffer_height; int profile,async_experiment; unsigned samples; long long copy_us,post_us,post_max_us; };
-static long long monotonic_us(void)
-{struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;return (long long)t.tv_sec*1000000+t.tv_nsec/1000;}
+struct BB10ScreenPresenter { screen_context_t context; screen_window_t window; screen_event_t key_event; screen_window_t gpu_child; struct GPUChild* children; char wanted_child[80]; screen_pixmap_t capture; int native_frame,capture_width,capture_height; int width,height,buffer_width,buffer_height; };
+
 void bb10_screen_presenter_destroy(BB10ScreenPresenter* p)
 {
     if (!p) return;
@@ -30,7 +28,7 @@ static BB10ScreenPresenter* create_presenter(int width, int height, const char* 
 {
     if (width <= 0 || height <= 0 || width > INT_MAX / 4 || (id && (!group || !*group || !*id || strlen(id)>INT_MAX))) { errno=EINVAL; return 0; }
     BB10ScreenPresenter* p=calloc(1,sizeof(*p)); if(!p) return 0;
-    p->width=width;p->height=height;p->profile=getenv("BB10_RESEARCH_FRAME_PROFILE")!=NULL;p->async_experiment=getenv("BB10_RESEARCH_ASYNC_POST")!=NULL;
+    p->width=width;p->height=height;
     int size[2]={width,height}, capacity[2]={width,height}, visible=0, format=SCREEN_FORMAT_RGBA8888, zorder=-5;
     int usage=SCREEN_USAGE_NATIVE|SCREEN_USAGE_READ|SCREEN_USAGE_WRITE;
     if(screen_create_context(&p->context,SCREEN_APPLICATION_CONTEXT) ||
@@ -113,22 +111,18 @@ static int present(BB10ScreenPresenter* p, const uint8_t* bytes, size_t length, 
     if(screen_get_buffer_property_pv(buffers[0],SCREEN_PROPERTY_POINTER,(void**)&target) ||
        screen_get_buffer_property_iv(buffers[0],SCREEN_PROPERTY_STRIDE,&target_stride)) return -1;
     if(!target || target_stride < 0 || (size_t)target_stride<row) { errno=EINVAL; return -1; }
-    long long start=p->profile?monotonic_us():0;
+
     for(int y=0;y<p->height;y++) memcpy(target+(size_t)y*target_stride,bytes+(size_t)y*stride,row);
-    long long copied=p->profile?monotonic_us():0;
+
     int rect[4]={0,0,p->width,p->height};
     /* Research-only comparison: async posting does not establish that WPE's
      * rendered notification coincides with actual display presentation. */
     int result=screen_post_window(p->window,buffers[0],1,rect,flags);
-    if(p->profile){
-        long long ended=monotonic_us(),copy=copied-start,post=ended-copied;
-        if(copy>=0 && post>=0){p->copy_us+=copy;p->post_us+=post;if(post>p->post_max_us)p->post_max_us=post;++p->samples;}
-        if(p->samples>=10){fprintf(stderr,"FRAME_PROFILE count=%u size=%dx%d copy_avg_us=%lld post_avg_us=%lld post_max_us=%lld\n",p->samples,p->width,p->height,p->copy_us/p->samples,p->post_us/p->samples,p->post_max_us);p->samples=0;p->copy_us=0;p->post_us=0;p->post_max_us=0;}
-    }
+
     return result;
 }
 int bb10_screen_presenter_present(BB10ScreenPresenter* p,const uint8_t* bytes,size_t length,size_t stride)
-{ return present(p,bytes,length,stride,p && p->async_experiment?0:SCREEN_WAIT_IDLE); }
+{ return present(p,bytes,length,stride,SCREEN_WAIT_IDLE); }
 int bb10_screen_presenter_submit(BB10ScreenPresenter* p,const uint8_t* bytes,size_t length,size_t stride)
 { return present(p,bytes,length,stride,0); }
 int bb10_screen_presenter_wait(BB10ScreenPresenter* p)
@@ -270,21 +264,6 @@ int bb10_screen_presenter_matches_size(BB10ScreenPresenter* p,int width,int heig
     return !screen_get_window_property_iv(p->window,SCREEN_PROPERTY_SOURCE_SIZE,size)
         && size[0]==width && size[1]==height;
 }
-/* Reads only this owned Screen window's front buffer; never reads the display. */
-int bb10_screen_presenter_sample(BB10ScreenPresenter* p,unsigned char pixel[4],int* visible)
-{
-    if(!p || !pixel || !visible || p->width<2 || p->height<2)return 0;
-    if(p->native_frame){
-        if(screen_get_window_property_iv(p->window,SCREEN_PROPERTY_VISIBLE,visible))return 0;
-        return bb10_screen_presenter_read_region(p,p->width-2,p->height-2,1,1,pixel,4,NULL,NULL);
-    }
-    screen_buffer_t front=0;unsigned char* bytes=0;int stride=0;
-    if(screen_get_window_property_iv(p->window,SCREEN_PROPERTY_VISIBLE,visible) ||
-       screen_get_window_property_pv(p->window,SCREEN_PROPERTY_FRONT_BUFFER,(void**)&front) || !front ||
-       screen_get_buffer_property_pv(front,SCREEN_PROPERTY_POINTER,(void**)&bytes) ||
-       screen_get_buffer_property_iv(front,SCREEN_PROPERTY_STRIDE,&stride) || !bytes || stride<p->width*4)return 0;
-    memcpy(pixel,bytes+(size_t)(p->height-2)*stride+(size_t)(p->width-2)*4,4);return 1;
-}
 /* Same front buffer, a rectangle of it: the selection magnifier needs the
  * pixels that are on screen right now, and asking WebKit for a snapshot would
  * be asynchronous (a loupe that lags the finger is worse than none). */
@@ -310,7 +289,6 @@ static int capture_gpu_window(BB10ScreenPresenter* p,screen_buffer_t* buffer)
 int bb10_screen_presenter_read_thumbnail(BB10ScreenPresenter* p,int side,uint8_t* pixels)
 {
     if(!p||!p->gpu_child||side<=0||!pixels)return 0;
-    const BB10LoopSample profile=bb10_loop_sample();
     const int dimensions[]={side,side};
     const int format=SCREEN_FORMAT_RGBA8888,usage=SCREEN_USAGE_NATIVE|SCREEN_USAGE_READ;
     const int crop=p->width<p->height?p->width:p->height;
@@ -334,7 +312,6 @@ int bb10_screen_presenter_read_thumbnail(BB10ScreenPresenter* p,int side,uint8_t
     ok=1;
 done:
     if(pixmap)screen_destroy_pixmap(pixmap);
-    bb10_loop_report("screen_thumbnail",profile);
     return ok;
 }
 

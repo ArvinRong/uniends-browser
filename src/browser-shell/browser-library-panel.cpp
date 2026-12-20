@@ -29,7 +29,7 @@ QString historyGroup(QDate date,QDate today,QString& heading,QString& sub){
 }
 }
 BB10LibraryPanel::BB10LibraryPanel(quint64 lifetime,QObject *parent)
-    :QObject(parent),m_grid(true),m_gridApplied(false),m_searching(false),m_kind(Bookmarks),m_selecting(false),m_fixturePage(false),
+    :QObject(parent),m_grid(true),m_gridApplied(false),m_searching(false),m_kind(Bookmarks),m_selecting(false),
     m_lifetime(lifetime),m_lastTicket(0),m_ticket(0),m_revision(0),m_rows(0),m_valid(false),m_active(false),m_interactive(false)
 {
     if(!lifetime)return;
@@ -42,16 +42,12 @@ BB10LibraryPanel::BB10LibraryPanel(quint64 lifetime,QObject *parent)
     m_status=label();m_status->setHorizontalAlignment(HorizontalAlignment::Center);root->add(m_status);
     m_list=ListView::create();m_list->setHorizontalAlignment(HorizontalAlignment::Fill);m_data=new LibraryItems::Model();m_list->setDataModel(m_data);
     m_list->setListItemProvider(new LibraryItems::Provider(this));grow(m_list);root->add(m_list);
-    Container* pages=row();m_previous=Button::create().text(text("Previous Page"));m_next=Button::create().text(text("Next Page"));
-    m_fixtureSelect=Button::create().text(text("Select Items"));pages->add(m_previous);pages->add(m_next);pages->add(m_fixtureSelect);root->add(pages);
     m_back=action(Back,text("Back"));Container* center=0;root->add(footer(m_back,&center));
     m_search=action(Search,text("Search"));m_searchCell=slot(center,m_search);
     m_layout=action(List,text("List View"));m_layoutCell=slot(center,m_layout);
     m_trash=action(Trash,text("Delete"));m_trashCell=slot(center,m_trash);
     bool ok=connect(m_list,SIGNAL(triggered(QVariantList)),this,SLOT(rowTriggered(QVariantList)));
     ok &=connect(m_filter,SIGNAL(textChanging(QString)),this,SLOT(filterChanged()));
-    ok &=connect(m_fixtureSelect,SIGNAL(clicked()),this,SLOT(startSelection()));
-    ok &=connect(m_previous,SIGNAL(clicked()),this,SLOT(previousPage()));ok &=connect(m_next,SIGNAL(clicked()),this,SLOT(nextPage()));
     ok &=connect(m_back,SIGNAL(clicked()),this,SLOT(closeClicked()));ok &=connect(m_search,SIGNAL(clicked()),this,SLOT(toggleSearch()));
     ok &=connect(m_layout,SIGNAL(clicked()),this,SLOT(toggleLayout()));ok &=connect(m_trash,SIGNAL(clicked()),this,SLOT(trashClicked()));
     ok &=connect(m_segments,SIGNAL(selectedIndexChanged(int)),this,SLOT(changeSegment(int)));
@@ -62,22 +58,22 @@ Container* BB10LibraryPanel::root() const {return m_root.data();}
 void BB10LibraryPanel::clearRows()
 {
     m_entries.clear();m_selected.clear();m_data->clear();m_rows=0;m_day.clear();
-    m_selecting=false;m_fixturePage=false;m_interactive=false;m_searching=false;m_groupTitle.clear();m_segments->setSelectedIndex(0);
-    m_previous->setVisible(false);m_next->setVisible(false);m_filter->setText(QString());
+    m_selecting=false;m_interactive=false;m_searching=false;m_groupTitle.clear();m_segments->setSelectedIndex(0);
+    m_filter->setText(QString());
     updateActions();
 }
 void BB10LibraryPanel::updateActions()
 {
     m_heading->setText(m_selecting?text(QT_TRANSLATE_NOOP("BB10LibraryPanel","Selected: %1")).arg(m_selected.size()):
                        (m_day.isEmpty()?(m_kind==Bookmarks?text(QT_TRANSLATE_NOOP("BB10LibraryPanel","Bookmarks")):text(QT_TRANSLATE_NOOP("BB10LibraryPanel","History"))):m_day));
-    bool segments=m_kind==Bookmarks && m_day.isEmpty() && !m_selecting && !m_fixturePage;
+    bool segments=m_kind==Bookmarks && m_day.isEmpty() && !m_selecting;
     m_segmentsBar->setVisible(segments);m_header->setVisible(!segments);
     if(!m_day.isEmpty() && !m_selecting)m_heading->setText(m_groupTitle);
     m_filter->setVisible(m_searching);m_searchCell->setVisible(!m_selecting);
-    m_layoutCell->setVisible(!m_selecting && m_kind==Bookmarks && !m_fixturePage && !(m_segments->selectedIndex()==1 && m_day.isEmpty()));
+    m_layoutCell->setVisible(!m_selecting && m_kind==Bookmarks && !(m_segments->selectedIndex()==1 && m_day.isEmpty()));
     paintButton(m_layout,m_grid?List:Grid);m_layout->accessibility()->setName(text(m_grid?"List View":"Grid View"));
     m_trashCell->setVisible(m_selecting || m_kind==History);m_trash->setEnabled(m_selecting?!m_selected.isEmpty():m_data->size()>0);
-    m_trashCell->setOpacity(m_trash->isEnabled()?1.0f:0.4f);m_fixtureSelect->setVisible(m_fixturePage && !m_selecting);
+    m_trashCell->setOpacity(m_trash->isEnabled()?1.0f:0.4f);
 }
 bool BB10LibraryPanel::showLoading(quint64 ticket,quint64 revision,Kind kind)
 {
@@ -96,25 +92,13 @@ bool BB10LibraryPanel::showRecords(quint64 ticket,quint64 revision,const QVarian
     if(!accepts(ticket,revision))return false;
     m_revision=revision;m_entries=entries;m_rows=entries.size();m_interactive=true;rebuildList();return true;
 }
-bool BB10LibraryPanel::showPage(quint64 ticket,quint64 revision,int page,bool previous,bool next,const QList<BB10LibraryPanelEntry>& entries)
-{
-    if(!accepts(ticket,revision) || page<0 || previous!=(page>0) || entries.size()>PageSize ||
-       (next && entries.size()!=PageSize) || (previous && entries.isEmpty()))return false;
-    QVariantList rows;
-    foreach(const BB10LibraryPanelEntry& entry,entries){
-        QVariantMap data;data["title"]=entry.title;data["url"]=entry.address;rows.append(data);
-    }
-    m_fixturePage=true;
-    if(!showRecords(ticket,revision,rows))return false;
-    m_previous->setVisible(previous);m_next->setVisible(next);return true;
-}
 void BB10LibraryPanel::rebuildList()
 {
     m_list->clearSelection();m_data->clear();
     const QString query=m_filter->text().trimmed();
     const bool groups=m_kind==History || m_segments->selectedIndex()==1;
-    const bool showGroups=groups && m_day.isEmpty() && query.isEmpty() && !m_selecting && !m_fixturePage;
-    const bool tiles=m_kind==Bookmarks && m_grid && !showGroups && !m_fixturePage;
+    const bool showGroups=groups && m_day.isEmpty() && query.isEmpty() && !m_selecting;
+    const bool tiles=m_kind==Bookmarks && m_grid && !showGroups;
     if(tiles!=m_gridApplied){
         if(tiles){GridListLayout* grid=new GridListLayout();grid->setColumnCount(3);grid->setCellAspectRatio(1);grid->setHorizontalCellSpacing(8);grid->setVerticalCellSpacing(8);m_list->setLayout(grid);}
         else m_list->setLayout(new StackListLayout());
@@ -137,14 +121,14 @@ void BB10LibraryPanel::rebuildList()
         data["checked"]=m_selected.contains(i);data["source"]=i;data["title"]=title.isEmpty()?text("Untitled"):title;
         data["kind"]=tiles?"tile":m_kind==History?"history":"bookmark";
         data["detail"]=QUrl(url).toString(QUrl::RemoveScheme|QUrl::RemoveUserInfo).remove(QRegExp("^//"));
-        if(m_kind==History && !m_fixturePage)data["status"]=QString::fromUtf8("◷ ")+QLocale().toString(when,QLocale().language()==QLocale::Chinese?QString::fromUtf8("yyyy年M月d日 H:mm"):QString("MMM d, yyyy H:mm"));
+        if(m_kind==History)data["status"]=QString::fromUtf8("◷ ")+QLocale().toString(when,QLocale().language()==QLocale::Chinese?QString::fromUtf8("yyyy年M月d日 H:mm"):QString("MMM d, yyyy H:mm"));
         visible.append(data);
     }
     m_data->append(visible);
     for(int i=0;i<visible.size();++i)
         if(m_selected.contains(visible.at(i).toMap().value("source",-1).toInt()))
             m_list->select(QVariantList()<<i,true);
-    m_status->setText(text(QT_TRANSLATE_NOOP("BB10LibraryPanel","No items")));m_status->setVisible(visible.isEmpty() && (m_searching || m_fixturePage));updateActions();
+    m_status->setText(text(QT_TRANSLATE_NOOP("BB10LibraryPanel","No items")));m_status->setVisible(visible.isEmpty() && m_searching);updateActions();
 }
 bool BB10LibraryPanel::showError(quint64 ticket,quint64 revision,const QString& message)
 {
@@ -162,7 +146,6 @@ void BB10LibraryPanel::rowTriggered(QVariantList path)
     const int row=data.value("source",-1).toInt();if(row<0 || row>=m_entries.size())return;
     if(m_selecting){
         if(m_selected.contains(row))m_selected.remove(row);
-        else if(m_fixturePage){m_selected.clear();m_selected.insert(row);rebuildList();return;}
         else m_selected.insert(row);
         data["checked"]=m_selected.contains(row);m_data->replace(path.first().toInt(),data);
         m_list->select(path,m_selected.contains(row));updateActions();return;
@@ -176,15 +159,10 @@ void BB10LibraryPanel::cancelSelection()
 void BB10LibraryPanel::deleteSelection()
 {
     if(!m_selecting || m_selected.isEmpty())return;
-    if(m_fixturePage){emit removeRequested(m_lifetime,m_ticket,m_revision,*m_selected.constBegin());return;}
     QVariantList records;
     foreach(int row,m_selected)records.append(m_entries.at(row));
     emit deleteRecordsRequested(records);
 }
-void BB10LibraryPanel::previousPage()
-{if(m_active && m_interactive && m_previous->isVisible())emit pageRequested(m_lifetime,m_ticket,m_revision,-1);}
-void BB10LibraryPanel::nextPage()
-{if(m_active && m_interactive && m_next->isVisible())emit pageRequested(m_lifetime,m_ticket,m_revision,1);}
 void BB10LibraryPanel::closeClicked()
 {
     if(!m_active)return;

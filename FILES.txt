@@ -25,9 +25,6 @@ src/bb10-clipboard.h
 src/bb10-connection-qnx.inc
 src/bb10-download.h
 src/bb10-download.inc
-src/bb10-frame-queue-profile.inc
-src/bb10-ime-composition-barrier.c
-src/bb10-ime-composition-barrier.h
 src/bb10-ime-dispatch.c
 src/bb10-ime-dispatch.h
 src/bb10-ime-editor-snapshot.c
@@ -36,16 +33,6 @@ src/bb10-ime-key-ledger.c
 src/bb10-ime-key-ledger.h
 src/bb10-ime-offsets.c
 src/bb10-ime-offsets.h
-src/bb10-ime-preedit-proof.c
-src/bb10-ime-preedit-proof.h
-src/bb10-ime-publication-gate.c
-src/bb10-ime-publication-gate.h
-src/bb10-ime-region-plan.c
-src/bb10-ime-region-plan.h
-src/bb10-ime-rich-text.c
-src/bb10-ime-rich-text.h
-src/bb10-ime-session-claim.c
-src/bb10-ime-session-claim.h
 src/bb10-ime-session-registry.c
 src/bb10-ime-session-registry.h
 src/bb10-imf-service.c
@@ -60,8 +47,6 @@ src/bb10-ipc-transport.c
 src/bb10-ipc-transport.h
 src/bb10-ipc-wire.c
 src/bb10-ipc-wire.h
-src/bb10-login-widget-trace.inc
-src/bb10-loop-profile.h
 src/bb10-screen-presenter.c
 src/bb10-screen-presenter.h
 src/bb10-script-dialog.c
@@ -113,9 +98,9 @@ src/modern-cascades-host.cpp
 tests/address-input-host-test.c
 tests/check-bar.py
 tests/clipboard-host-test.c
-tests/ime-composition-barrier-host-test.c
 tests/ime-key-ledger-host-test.c
 tests/ime-offsets-host-test.c
+tests/ime-session-host-test.c
 tests/pages/touch-scroll.html
 tests/pages/word-caret-tap.html
 tests/run.sh

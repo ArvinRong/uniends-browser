@@ -20,11 +20,7 @@ int bb10_ipc_transport_send_inline(BB10IPCTransport* t,const void* data,unsigned
 void bb10_ipc_transport_interest(BB10IPCTransport* t,struct pollfd out[2]);
 /* Performs nonblocking work; returns -1 on fatal error, 0 if idle, 1 on progress. */
 int bb10_ipc_transport_step(BB10IPCTransport* t);
-/* Optional monotonic timing on the connection queue. Mark only a tagged
- * reply before submitting its frame; reads are identified after decoding. */
-void bb10_ipc_transport_set_trace_clock(BB10IPCTransport* t,int64_t (*now_us)(void));
-void bb10_ipc_transport_trace_write(BB10IPCTransport* t,uint64_t id,void (*complete)(uint64_t,int64_t));
-int64_t bb10_ipc_transport_last_read_us(const BB10IPCTransport* t);
+
 int bb10_ipc_transport_take_send_done(BB10IPCTransport* t);
 unsigned bb10_ipc_transport_data_write_would_block_count(const BB10IPCTransport* t);
 /* Copies the payload and transfers descriptor ownership to the caller. */

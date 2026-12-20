@@ -15,8 +15,7 @@ struct _BB10WPEView {
     WPEBuffer* pending;
     WPEBuffer* committed;
     GSource* frame_source;
-    GArray* trace_rows;
-    int trace_width;
+
     gboolean shutting_down;
     gboolean native_visible;
     gboolean dragging, wait_failed;
@@ -29,10 +28,10 @@ G_DEFINE_TYPE(BB10WPEView, bb10_wpe_view, WPE_TYPE_VIEW)
 typedef struct {
     GWeakRef view;
     GSource* source;
-    gint64 received,posted;
+
     gint wait_status;
 } FrameTask;
-static void trace_posted_pixels(BB10WPEView*,const guint8*,gsize,int,int,gint64);
+
 static gpointer display_waiter(gpointer data)
 {
     BB10WPEView* view=data;
@@ -41,7 +40,7 @@ static gpointer display_waiter(gpointer data)
         if(message==view)break;
         FrameTask* task=message;
         int error=bb10_screen_presenter_wait(view->presenter)?errno:0;
-        if(task->received)task->posted=g_get_monotonic_time();
+
         g_atomic_int_set(&task->wait_status,error?error:-1);
         g_source_set_ready_time(task->source,0);
     }
@@ -108,65 +107,18 @@ static gboolean frame_completed(gpointer data)
         view->wait_failed=TRUE;
         g_warning("Screen display wait failed (%d), restoring synchronous posts",wait_status);
     }
-    if(task->received && wait_status<=0 && view->pending && !view->native_frame){
-        WPEBufferSHM* shared=WPE_BUFFER_SHM(view->pending);
-        const guint8* bytes=g_bytes_get_data(wpe_buffer_shm_get_data(shared),NULL);
-        g_printerr("SCROLL_TRACE stage=screen_post us=%" G_GINT64_FORMAT " begin_us=%" G_GINT64_FORMAT "\n",task->posted,task->received);
-        trace_posted_pixels(view,bytes,wpe_buffer_shm_get_stride(shared),view->width,view->height,task->posted);
-    }
+
     GSource* source=view->frame_source;view->frame_source=NULL;if(source)g_source_unref(source);
     commit_pending_frame(view);
     g_object_unref(view);return G_SOURCE_REMOVE;
 }
-/* Compare textured scanlines from successive posted frames. Return the
- * displacement of the content in screen pixels. Fixed bars are excluded.
- * Only summary numbers are logged and only in explicit scroll diagnostics. */
-static void trace_posted_pixels(BB10WPEView* view,const guint8* data,gsize stride,int width,int height,gint64 posted)
-{
-    GArray* rows=g_array_sized_new(FALSE,FALSE,sizeof(guint32),height);
-    g_array_set_size(rows,height);
-    guint32* current=(guint32*)rows->data;
-    for(int y=0;y<height;++y){
-        const guint8* row=data+(gsize)y*stride;
-        guint32 hash=2166136261u,first=0;
-        gboolean varied=FALSE;
-        for(int col=1;col<=24;++col){
-            const guint8* p=row+4*(width*col/25);
-            guint32 pixel=p[0]|(p[1]<<8)|(p[2]<<16);
-            if(col==1)first=pixel;
-            else if(pixel!=first)varied=TRUE;
-            hash=(hash^pixel)*16777619u;
-        }
-        current[y]=varied?hash:0;
-    }
-    if(view->trace_rows && view->trace_width==width && (int)view->trace_rows->len==height){
-        const guint32* previous=(const guint32*)view->trace_rows->data;
-        const int limit=MIN(height/3,200);
-        int scores[401]={0},anchors=0;
-        for(int y=height/7+1;y<height-height/7;y+=4){
-            if(!previous[y] || previous[y]==previous[y-1])continue;
-            ++anchors;
-            for(int shift=MAX(-limit,-y);shift<=MIN(limit,height-1-y);++shift){
-                if(previous[y]==current[y+shift])++scores[shift+limit];
-            }
-        }
-        int best=limit,second=0;
-        for(int i=0;i<=2*limit;++i)if(scores[i]>scores[best])best=i;
-        for(int i=0;i<=2*limit;++i)if(ABS(i-best)>1)second=MAX(second,scores[i]);
-        g_printerr("SCROLL_TRACE stage=pixels us=%" G_GINT64_FORMAT " dy=%d matches=%d other=%d anchors=%d\n",
-            posted,best-limit,scores[best],second,anchors);
-    }
-    if(view->trace_rows)g_array_unref(view->trace_rows);
-    view->trace_rows=rows;
-    view->trace_width=width;
-}
+
 static gboolean ensure_presenter(BB10WPEView* view,int width,int height,GError** error)
 {
     if(view->presenter && (width!=view->width || height!=view->height)){
         const int resized=bb10_screen_presenter_set_viewport(view->presenter,width,height);
         if(!resized){
-            if(g_getenv("BB10_RESEARCH_TOUCH_TRACE"))g_printerr("SCREEN_RESIZE reuse from=%dx%d to=%dx%d\n",
-                view->width,view->height,width,height);
+
             view->width=width;view->height=height;
         }else if(errno!=ENOSPC){
             g_set_error(error,WPE_VIEW_ERROR,WPE_VIEW_ERROR_RENDER_FAILED,"Screen viewport update failed (%d)",errno);
@@ -187,7 +139,7 @@ static gboolean ensure_presenter(BB10WPEView* view,int width,int height,GError**
         bb10_screen_presenter_destroy(view->presenter);view->presenter=replacement;view->width=width;view->height=height;
 #ifdef __QNXNTO__
         g_clear_pointer(&view->output_group,g_free);
-        if(view->window_id && g_getenv("BB10_GPU_OUTPUT") && !g_getenv("BB10_FORCE_SHM")) {
+        if(view->window_id && g_getenv("BB10_GPU_OUTPUT")) {
             char* group=g_uuid_string_random();
             if(!screen_create_window_group(bb10_screen_presenter_window(replacement),group))
                 view->output_group=group;
@@ -197,7 +149,7 @@ static gboolean ensure_presenter(BB10WPEView* view,int width,int height,GError**
             }
         }
 #endif
-        if(g_getenv("BB10_RESEARCH_TOUCH_TRACE"))g_printerr("SCREEN_RESIZE new width=%d height=%d\n",width,height);
+
     }
     return TRUE;
 }
@@ -219,8 +171,7 @@ int bb10_wpe_view_prepare_window(WPEView* base,int width,int height)
 
 static gboolean render_buffer(WPEView* base,WPEBuffer* buffer,const WPERectangle* damage,guint damage_count,GError** error)
 {
-    gboolean trace=g_getenv("BB10_RESEARCH_SCROLL_TRACE")!=NULL;
-    gint64 received=trace?g_get_monotonic_time():0;
+
     (void)damage;(void)damage_count;BB10WPEView* view=(BB10WPEView*)base;
     if(view->shutting_down || view->pending || !WPE_IS_BUFFER_SHM(buffer) ||
        wpe_display_use_explicit_sync(wpe_view_get_display(base))) {
@@ -261,9 +212,9 @@ static gboolean render_buffer(WPEView* base,WPEBuffer* buffer,const WPERectangle
      * priority: a continuously ready IPC source could otherwise starve the
      * notification and prevent WebKit from producing the next frame. */
     g_source_set_priority(view->frame_source,G_PRIORITY_DEFAULT);FrameTask* task=g_new0(FrameTask,1);
-    task->received=received;
+
     task->source=view->frame_source;
-    if(trace && !worker)task->posted=g_get_monotonic_time();
+
     g_weak_ref_init(&task->view,view);g_source_set_callback(view->frame_source,frame_completed,task,frame_task_free);
     g_source_attach(view->frame_source,g_main_context_get_thread_default());
     if(worker)g_async_queue_push(view->display_queue,task);
@@ -283,7 +234,7 @@ void bb10_wpe_view_shutdown(WPEView* base)
     }
     if(view->frame_source){g_source_destroy(view->frame_source);g_source_unref(view->frame_source);view->frame_source=NULL;}
     g_clear_object(&view->pending);g_clear_object(&view->committed);
-    g_clear_pointer(&view->trace_rows,g_array_unref);
+
     bb10_screen_presenter_destroy(view->presenter);view->presenter=NULL;
 }
 static void dispose(GObject* object)
@@ -332,11 +283,6 @@ int bb10_wpe_view_native_matches_size(WPEView* base,int width,int height)
 {
     if(!base || !G_TYPE_CHECK_INSTANCE_TYPE(base,bb10_wpe_view_get_type()))return 0;
     return bb10_screen_presenter_matches_size(((BB10WPEView*)base)->presenter,width,height);
-}
-int bb10_wpe_view_native_sample(WPEView* base,unsigned char pixel[4],int* visible)
-{
-    if(!base || !G_TYPE_CHECK_INSTANCE_TYPE(base,bb10_wpe_view_get_type()))return 0;
-    return bb10_screen_presenter_sample(((BB10WPEView*)base)->presenter,pixel,visible);
 }
 int bb10_wpe_view_frame_region(WPEView* base,int x,int y,int w,int h,
                                unsigned char* dst,int dst_stride,int* view_width,int* view_height)
