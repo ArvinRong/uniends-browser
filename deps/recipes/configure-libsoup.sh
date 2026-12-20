@@ -4,6 +4,6 @@ set -euo pipefail
 args=()
 if test -f "$root/build/libsoup-qnx/meson-private/coredata.dat"; then args+=(--reconfigure); fi
 meson setup "${args[@]}" "$root/build/libsoup-qnx" "$root/deps/libsoup3-3.4.4" \
-  --cross-file "$root/build/cross.ini" --prefix "$root/sysroot" --libdir lib \
+  --cross-file "$root/build/cross.ini" --prefix /usr/local/uniends --libdir lib \
   --buildtype release -Dc_std=gnu11 -Dtests=false -Ddocs=disabled -Dintrospection=disabled \
   -Dvapi=disabled -Dgssapi=disabled -Dntlm=disabled -Dsysprof=disabled -Dtls_check=false

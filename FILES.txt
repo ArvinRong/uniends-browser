@@ -46,6 +46,7 @@ deps/recipes/configure-libsoup.sh
 deps/recipes/configure-p11-kit-research.sh
 deps/recipes/configure-xkbcommon.sh
 deps/recipes/install-compression-pc.py
+deps/recipes/install-meson-devel.sh
 deps/recipes/lock-obj-pub.qnx.h.in
 deps/recipes/patch-epoxy-qnx.py
 deps/recipes/patch-expat-qnx.py

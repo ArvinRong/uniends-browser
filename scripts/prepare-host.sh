@@ -26,8 +26,12 @@ if [[ -n ${BB10_CA_BUNDLE:-} ]]; then
     expected=$(awk '$2 == "native/assets/test-ca.pem" {print $1}' "$repo/packaging/runtime.sha256")
     echo "$expected  $BB10_CA_BUNDLE" | sha256sum -c -
     mkdir -p "$out/runtime"
-    cp "$root/sysroot-p11-research/lib/libp11-kit.so.0.3.1" "$out/runtime/libp11-kit.so.0"
-    cp "$root/build/p11-kit-qnx-research/trust/p11-kit-trust.so" "$out/runtime/p11-kit-trust-qnx.so"
+    # Local ELF file symbols include absolute CRT paths even after remapping __FILE__.
+    strip_tool="$BB10_TOOLCHAIN/bin/arm-blackberry-qnx8eabi-strip"
+    "$strip_tool" --strip-unneeded -o "$out/runtime/libp11-kit.so.0" \
+        "$root/sysroot-p11-research/lib/libp11-kit.so.0.3.1"
+    "$strip_tool" --strip-unneeded -o "$out/runtime/p11-kit-trust-qnx.so" \
+        "$root/build/p11-kit-qnx-research/trust/p11-kit-trust.so"
     cp "$BB10_CA_BUNDLE" "$out/runtime/test-ca.pem"
     (cd "$out/runtime"; sha256sum libp11-kit.so.0 p11-kit-trust-qnx.so > ../trust.sha256)
 fi

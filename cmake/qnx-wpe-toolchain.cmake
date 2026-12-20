@@ -6,7 +6,6 @@ foreach(_lang C CXX)
     string(APPEND CMAKE_${_lang}_FLAGS_INIT
         " -ffile-prefix-map=$ENV{BB10_WORK}=/build/wpe"
         " -ffile-prefix-map=${_port_root}=/build/browser"
-        " -ffile-prefix-map=$ENV{BB10_DEPS}=/build/deps"
         " -ffile-prefix-map=$ENV{QNX_TARGET}=/build/qnx")
 endforeach()
 # The private sysroot and the native toolchain supply the libraries used by

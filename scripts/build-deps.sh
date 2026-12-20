@@ -57,7 +57,7 @@ build_platform() {
                      gthread/libgthread-2.0.a gio/libgio-2.0.a girepository/libgirepository-2.0.a)
         fi
         step "$name" ninja -C "$root/build/$name-qnx" -j"$JOBS" "${targets[@]}"
-        step "$name-install" meson install -C "$root/build/$name-qnx" --no-rebuild --tags devel
+        step "$name-install" bash "$task/install-meson-devel.sh" "$name-qnx"
     done
     step glib-headers python3 "$repo/deps/adjust-headers.py" glib "$root/sysroot/include"
     step host-tasn1 host_tasn1
