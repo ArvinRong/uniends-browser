@@ -37,7 +37,7 @@ void BB10BrowserTranslations::load()
             m_translator=translator;m_language=wanted;
         } else {
             /* Missing or unreadable file: fall back to English, visibly. */
-            printf("I18N translation %s not loaded from %s\n",wanted.toLatin1().constData(),m_directory.toLocal8Bit().constData());
+            printf("I18N translation %s not loaded\n",wanted.toLatin1().constData());
             delete translator;
         }
     }

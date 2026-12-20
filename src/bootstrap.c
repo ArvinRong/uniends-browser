@@ -46,15 +46,16 @@ int main(void)
             if(matches==1 && setenv("GRAPHICS_ROOT",candidate,1))return 4;
         }
     }
-    if(setenv("BB10_GPU_OUTPUT","1",1) ||
+    if(setenv("BB10_GPU_OUTPUT","1",1))return 4;
+#ifdef BB10_REFERENCE_ENGINE
+    /* Only the archived .206 engine needs runtime switches for these features. */
+    if(setenv("BB10_RESEARCH_FCC_LAYER","1",1) ||
        setenv("BB10_RESEARCH_BROWSER_SHELL","1",1) ||
        setenv("BB10_RESEARCH_IME","1",1) ||
-#ifdef BB10_REFERENCE_ENGINE
-       /* Only the archived .206 runtime switches these paths at startup. */
        setenv("BB10_RESEARCH_SYSTEM_IME","1",1) ||
        setenv("BB10_RESEARCH_SNAPSHOT_EDITOR_PROBE","1",1) ||
-#endif
        setenv("BB10_RESEARCH_IMF_PHYSICAL_KEYS","1",1))return 4;
+#endif
     if(mkdir(cache,0700) && access(cache,F_OK))return 3;
     FILE* font=fopen(config,"w");if(!font)return 3;
     const char* aliases="";
@@ -97,8 +98,8 @@ int main(void)
         BB10_FONT_ALIAS("Apple Color Emoji","<family>Noto Color Emoji</family>")
         BB10_FONT_ALIAS("Segoe UI Emoji","<family>Noto Color Emoji</family>");
     int wrote=fprintf(font,"<?xml version=\"1.0\"?><!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\"><fontconfig><dir>/usr/fonts/font_repository</dir><cachedir>%s</cachedir>%s</fontconfig>",cache,aliases);
-    if(wrote<0 || fclose(font))return 3;
-    const char* trust_asset="assets/test-ca.pem";
+    if(fclose(font) || wrote<0)return 3;
+    const char* trust_asset="assets/ca-bundle.pem";
     if(setenv("FONTCONFIG_FILE",config,1) ||
        !set_path("HOME",sandbox,"data") || !set_path("XDG_CACHE_HOME",sandbox,"data") ||
        !set_path("XDG_DATA_HOME",sandbox,"data") || !set_path("WEBKIT_EXEC_PATH",native,"bin") ||

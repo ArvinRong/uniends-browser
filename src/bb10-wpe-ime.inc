@@ -33,7 +33,7 @@ static void native_receiver_key(const BB10IMEKey* key,gpointer data)
     BB10WPEInputMethod* ime=(BB10WPEInputMethod*)context;
     if(ime->focused){
         BB10IMEOriginalKey original;
-        gboolean replay=g_getenv("BB10_RESEARCH_IMF_PHYSICAL_KEYS") && bb10_ime_key_ledger_take(ime->key_ledger,key->transaction,key->symbol,key->pressed,&original);
+        gboolean replay=bb10_ime_key_ledger_take(ime->key_ledger,key->transaction,key->symbol,key->pressed,&original);
         if(replay){
             WPEView* view=wpe_input_method_context_get_view(context);
             if(view)bb10_wpe_replay_qnx_key(view,original.pressed,original.cap,original.symbol,original.modifiers);
@@ -123,7 +123,7 @@ static void ime_web_editor_type_changed(WPEInputMethodContext* context,GParamSpe
 {
     (void)spec;(void)data;
     BB10WPEInputMethod* ime=(BB10WPEInputMethod*)context;
-    if(!ime->focused || !ime->editor || !ime->native_session || !g_getenv("BB10_RESEARCH_BROWSER_SHELL") ||
+    if(!ime->focused || !ime->editor || !ime->native_session ||
         ime->web_editor_predictive==ime_web_editor_predictive(context))return;
     /* WebKit can switch directly between two editable elements without a
      * focus-out. Retire the old candidate session before using a new style. */
@@ -191,7 +191,7 @@ static gboolean bb10_ime_shifted_literal(unsigned cap,unsigned symbol,unsigned q
 }
 static int bb10_ime_physical_key(WPEInputMethodContext* context,int pressed,unsigned cap,unsigned symbol,unsigned qnx_modifiers,unsigned wpe_modifiers)
 {
-    if(!context || !G_TYPE_CHECK_INSTANCE_TYPE(context,bb10_wpe_input_method_get_type()) || !g_getenv("BB10_RESEARCH_IMF_PHYSICAL_KEYS") || (pressed!=0 && pressed!=1))return 0;
+    if(!context || !G_TYPE_CHECK_INSTANCE_TYPE(context,bb10_wpe_input_method_get_type()) || (pressed!=0 && pressed!=1))return 0;
     BB10WPEInputMethod* ime=(BB10WPEInputMethod*)context;
     if(!ime->focused || !ime->native_session)return 0;
     /* A release must follow the same route as its press even when the user

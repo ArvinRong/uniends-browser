@@ -256,7 +256,7 @@ static void option_menu_release(BrowserProbe* b)
 /* WebKit closed the popup itself (navigation, element removed, view hidden)
  * or our own webkit_option_menu_close() completed. */
 static void option_menu_closed(WebKitOptionMenu* menu,gpointer data)
-{BrowserProbe* b=data;if(b->option_menu==menu){g_printerr("OPTION_MENU closed_by_webkit serial=%u\n",b->option_serial);option_menu_release(b);}}
+{BrowserProbe* b=data;if(b->option_menu==menu)option_menu_release(b);}
 static gboolean show_option_menu(WebKitWebView* webview,WebKitOptionMenu* menu,WebKitRectangle* rectangle,gpointer data)
 {
     (void)webview;(void)rectangle;BrowserProbe* b=data;
@@ -1731,8 +1731,7 @@ BB10_RESEARCH_API int bb10_research_browser_probe_iterate(void* handle)
     return dispatched || delivered_touch;
 }
 /* Browser keyboard route: deliver physical keys that arrive on the web
- * view's Screen window to WebKit. Without an input method context (no
- * BB10_RESEARCH_IME) keys are delivered as plain key events. */
+ * view's Screen window to WebKit. Without an input method context, keys are delivered as plain key events. */
 BB10_RESEARCH_API int bb10_research_browser_probe_set_keyboard_route(void* handle,int enabled)
 {
     BrowserProbe* b=handle;if(!b || (enabled!=0 && enabled!=1))return 0;

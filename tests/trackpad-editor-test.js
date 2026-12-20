@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const path = require("node:path");
-const probe = fs.readFileSync(path.resolve(__dirname, "../src/bb10-wpe-browser-probe.c"), "utf8");
+const probe = fs.readFileSync(path.resolve(__dirname, "../src/bb10-wpe-browser.c"), "utf8");
 const body = probe.split("static const char pad_editor_script[] =")[1].split(/\r?\n    ;/)[0]
     .trim().split(/\r?\n/).map(line => JSON.parse(line.trim())).join("");
 const document = {};

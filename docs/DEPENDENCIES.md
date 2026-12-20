@@ -59,7 +59,7 @@ The WebKit link uses a [GCC specs file](../cmake/qnx-wpe.specs) to select Ubuntu
 
 - Provide the [public suffix list](https://publicsuffix.org/list/public_suffix_list.dat) as `$BB10_SOURCES/public-suffix-list-current.dat`. The pinned snapshot has VERSION `2026-10-31_14-17-28_UTC` and COMMIT `73f8cc701c084fe07d888ec552b2f0b53281a674`. The live URL changes. Use an archived copy matching the pin. A new snapshot needs a deliberate lock update and public-suffix tests.
 - Use [WPE WebKit releases](https://wpewebkit.org/releases/) for `wpewebkit-2.54.2.tar.xz`. The engine script checks [upstream.sha256](../patches/upstream.sha256).
-- Supply the [curl Mozilla CA extract](https://curl.se/docs/caextract.html) matching the dated bundle above. The exact digest is the `native/assets/test-ca.pem` entry of [runtime.sha256](../packaging/runtime.sha256). The historical filename in the package refers to public roots. Never substitute a private certificate, signing key or local interception CA.
+- Supply the [curl Mozilla CA extract](https://curl.se/docs/caextract.html) matching the dated bundle above. The exact digest is the `native/assets/test-ca.pem` entry of [runtime.sha256](../packaging/runtime.sha256). The legacy reference archive and staging directory retain that name. New packages install these same public roots as `native/assets/ca-bundle.pem`. Never substitute a private certificate, signing key or local interception CA.
 
 ```bash
 mkdir -p "$BB10_SOURCES"

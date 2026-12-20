@@ -7058,7 +7058,7 @@ index 7ca6137..788e2fd 100644
 +
 +
 +if (CMAKE_SYSTEM_NAME STREQUAL "QNX" AND BB10_RESEARCH_IPC AND BB10_RESEARCH_EMBEDDED_VIEW)
-+    list(APPEND WebKit_SOURCES "${BB10_PORT_DIR}/bb10-wpe-browser-probe.c" "${BB10_PORT_DIR}/bb10-script-dialog.c")
++    list(APPEND WebKit_SOURCES "${BB10_PORT_DIR}/bb10-wpe-browser.c" "${BB10_PORT_DIR}/bb10-script-dialog.c")
 +endif ()
 +
 +if (CMAKE_SYSTEM_NAME STREQUAL "QNX" AND BB10_RESEARCH_IPC)

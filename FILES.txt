@@ -2,6 +2,7 @@
 .gitignore
 FILES.txt
 README.md
+THIRD_PARTY_NOTICES.md
 cmake/qnx-jsc-toolchain.cmake
 cmake/qnx-modern-link-rules.cmake
 cmake/qnx-modern-toolchain.cmake
@@ -81,6 +82,7 @@ scripts/build-engine.sh
 scripts/build-toolchain.sh
 scripts/build.ps1
 scripts/cmake-args.sh
+scripts/collect-notices.py
 scripts/import-runtime.ps1
 scripts/prepare-host.sh
 scripts/qnx-env.sh
@@ -127,7 +129,7 @@ src/bb10-tls-backend.c
 src/bb10-tls-backend.h
 src/bb10-tls-trust-path.h
 src/bb10-trackpad.h
-src/bb10-wpe-browser-probe.c
+src/bb10-wpe-browser.c
 src/bb10-wpe-clipboard.c
 src/bb10-wpe-clipboard.h
 src/bb10-wpe-display.c
@@ -166,6 +168,7 @@ src/modern-cascades-host.cpp
 tests/address-input-host-test.c
 tests/check-bar.py
 tests/check-engine.py
+tests/check-public-tree.py
 tests/check-sysroot.sh
 tests/clipboard-host-test.c
 tests/ime-key-ledger-host-test.c

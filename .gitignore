@@ -20,6 +20,17 @@
 *.dmp
 *.db
 .env
+.env.*
+*.jks
+*.keystore
+*.der
+*.p8
+*.mobileprovision
+*.kdbx
+id_rsa
+id_ed25519
+*.db-wal
+*.db-shm
 __pycache__/
 .vscode/
 .idea/

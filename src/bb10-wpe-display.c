@@ -23,7 +23,6 @@ static WPEToplevel* create_toplevel(WPEDisplay* display,guint max_views)
 }
 static WPEInputMethodContext* create_input_method(WPEDisplay* display,WPEView* view)
 {
-    if(g_strcmp0(g_getenv("BB10_RESEARCH_IME"),"1")!=0)return NULL;
     WPEInputMethodContext* context=bb10_ime_new(view);
     g_weak_ref_set(&((BB10WPEDisplay*)display)->last_ime,context);return context;
 }

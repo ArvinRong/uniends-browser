@@ -10,6 +10,17 @@ bash tests/run.sh
 
 The runner builds 12 test programs in a temporary directory. They cover address parsing, tabs, dialogs, clipboard conversion, Unicode offsets, IME key ownership, cross-thread input delivery, focus retirement and deletion acknowledgement, trackpad bounds and edge handoff, shell actions, SQLite storage and library models. Tests use temporary databases.
 
+## Pre-publication checks
+
+Run in a clean checkout with Python 3 and Git. For a local source build, pass the package that was just checked against the staging directory.
+
+```sh
+python3 tests/check-public-tree.py
+python3 tests/check-public-tree.py --bar out/Uniends-Browser-0.14.22.216.bar
+```
+
+The first command checks FILES.txt, current non-ignored files and reachable Git history. The second also examines uncompressed package entries. Review reported categories locally without publishing log excerpts containing sensitive data. Patterns do not cover arbitrary secrets or nested archives. Review authors, package identity, assets and license material separately. The legacy reference runtime can contain original developer paths. Use a fresh source build for the package check.
+
 ## Cross compiler and target headers
 
 With the [source build environment](DEPENDENCIES.md) set, run `bash tests/check-sysroot.sh` after the dependency build. It links small C and C++ programs, checks the ARM loader, exercises libc++ with the QNX and GLib headers and verifies the selected TLS provider configuration. The C++ runtime was built with exceptions disabled, so use `-fno-exceptions` in standalone samples. Inspect the first failing compiler or linker invocation before starting WebKit.
