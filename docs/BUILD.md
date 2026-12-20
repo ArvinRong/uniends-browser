@@ -1,10 +1,10 @@
-# Building Uniends Browser 0.14.22.206
+# Building Uniends Browser 0.14.22.216
 
 Run commands from the checkout root. Use a short checkout path without spaces for the legacy QNX tools. Keep each checkout's generated files in its own `out/` directory. Use matching commits on Windows and Linux. The final packaging section describes how to transfer the outputs.
 
 ## Choose a build
 
-For a source build start with [the toolchain and sysroot guide](DEPENDENCIES.md), then follow the engine build below. The quick build is only for testing the shell against the original .206 runtime. It cannot validate engine changes.
+For a source build start with [the toolchain and sysroot guide](DEPENDENCIES.md), then follow the engine build below. The quick build is only for testing the shell against the original .206 runtime. It cannot validate engine changes. The .206 runtime lacks the Classic pointer bridge. Use a source build for trackpad testing.
 
 ## Inputs
 
@@ -26,7 +26,7 @@ In a Windows SDK shell run the following commands. Use Python 3.9 or later for t
 ```powershell
 ./scripts/import-runtime.ps1 -Bar 'D:/artifacts/Uniends-Browser-0.14.22.206.bar'
 ./scripts/build.ps1
-py -3 tests/check-bar.py out/Uniends-Browser-0.14.22.206.bar
+py -3 tests/check-bar.py out/Uniends-Browser-0.14.22.216.bar
 ```
 
 The host build uses qcc 4.8.3, moc, lrelease, ntoarm-nm and blackberry-nativepackager. It checks RTTI for the Cascades list item. The package check verifies identity, target architecture, contents and CRCs against the local staging directory. Rebuild the host for shell changes. Rebuild WebKit for changes to engine-side C sources, included fragments or the port patch.
@@ -65,7 +65,7 @@ For a complete rebuild, run these commands in the Windows SDK shell after both L
 
 ```powershell
 ./scripts/build.ps1 -RebuiltEngine -RebuiltDependencies
-py -3 tests/check-bar.py out/Uniends-Browser-0.14.22.206.bar
+py -3 tests/check-bar.py out/Uniends-Browser-0.14.22.216.bar
 ```
 
 If Linux and Windows use different clean checkouts, match their commits. Copy only `out/host-deps/`, `out/runtime/`, `out/engine.sha256` and `out/trust.sha256` from Linux to the Windows checkout. Do not import a reference BAR over these outputs.

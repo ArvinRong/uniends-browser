@@ -34,6 +34,7 @@ signals:
     void closeRequested(quint64 lifetime, quint64 ticket, quint64 revision);
 public slots:
     void startSelection();
+    void closeClicked();
 private slots:
     void rowTriggered(QVariantList path);
     void filterChanged();
@@ -46,7 +47,6 @@ private slots:
     void tagFinished(bb::system::SystemUiResult::Type);
     void deleteSelection();
     void cancelSelection();
-    void closeClicked();
 private:
     void clearRows();
     bool accepts(quint64 ticket, quint64 revision) const;

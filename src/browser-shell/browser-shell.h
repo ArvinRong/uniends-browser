@@ -27,6 +27,9 @@ class Label;
 class LayoutUpdateHandler;
 class Page;
 class ProgressIndicator;
+class DeviceShortcut;
+class TrackpadEvent;
+class TrackpadHandler;
 class TapEvent;
 class TapHandler;
 class TextField;
@@ -47,6 +50,7 @@ public:
 signals:
     void clicked();
 private slots:
+    void trackpadButton(bb::cascades::TrackpadEvent*);
     void tapped(bb::cascades::TapEvent*);
     void activate(bb::cascades::A11yComponentActivationEvent*);
 private:
@@ -55,6 +59,7 @@ private:
     bb::cascades::ImageView* m_graphic;
     bb::cascades::CustomA11yObject* m_accessibility;
     bool m_valid;
+    bool m_pressed=false;
 };
 
 /* One open tab for the left menu's tab list. */
@@ -93,6 +98,8 @@ public:
     bool homeVisible() const { return m_homeVisible; }
     /* A left or right menu covers the page: the host must stop delivering
      * input to the web view while it is open. */
+    void focusToolbarFromWeb(double fraction);
+    bool toolbarFocused() const;
     bool menuOpen() const { return m_menu!=0; }
     bool desktopMode() const { return m_desktop; }
 
@@ -162,6 +169,7 @@ signals:
     void restoreWebFocusRequested();
     /* A menu started covering the page (true) or stopped (false). */
     void menuChanged(bool open);
+    void libraryBackRequested();
     /* The user asked to stop the current load. */
     void stopRequested();
     void pageZoomRequested(int action);
@@ -171,7 +179,13 @@ public slots:
     void retranslate();
     void setRecentVisits(const QVariantList& visits);
     void setLibraryVisible(bool visible);
+    void returnToLibraryDrawer(bool history);
 private slots:
+    void focusOpenDrawer();
+    void deviceBack();
+    void updateToolbarHighlight();
+    void editTrackpad(bb::cascades::TrackpadEvent*);
+    void trackpadItem(bb::cascades::TrackpadEvent*);
     void submitAddress();
     void expandAddressBar();
     void activateCompactAddress(bb::cascades::A11yComponentActivationEvent* event);
@@ -229,6 +243,11 @@ private:
     bb::cascades::TextField* m_address;
     bb::cascades::Label* m_error;
     bb::cascades::ProgressIndicator* m_progress;
+    bb::cascades::Container *m_addressWell=0,*m_addressSurface=0;
+    BB10ShellAction* m_returnItem=0;
+    bb::cascades::TrackpadHandler* m_addressPad=0;
+    bb::cascades::TrackpadHandler* m_tilePads[9];
+    QObject* m_pressedItem=0;
     bb::cascades::Container *m_toolbar=0,*m_compactBar=0,*m_backDivider=0,*m_goDivider=0;
     bb::cascades::Container* m_menuShade=0;
     bb::cascades::Container* m_rightMenuSpacer=0;
@@ -240,6 +259,9 @@ private:
     bool m_pageZoomAvailable=false;
     bool m_loadingNow=false;
     bool m_addressEdited=false;
+    bool m_addressEditing=false;
+    bb::cascades::DeviceShortcut *m_backShortcut=0;
+    bb::cascades::Container *m_tabsDivider=0,*m_moreDivider=0;
     void updateGoButton();
     bb::cascades::Container *m_home,*m_left,*m_right,*m_body;
     bb::cascades::Container* m_initialLoad=0;

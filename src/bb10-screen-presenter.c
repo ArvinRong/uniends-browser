@@ -218,6 +218,19 @@ int bb10_screen_presenter_poll_input(BB10ScreenPresenter* p,BB10ScreenKey* key,B
         gpu_window_event(p,event,type);
         const int isTouch=type==SCREEN_EVENT_MTOUCH_TOUCH || type==SCREEN_EVENT_MTOUCH_MOVE ||
                           type==SCREEN_EVENT_MTOUCH_RELEASE;
+        /* The focused child can receive Classic trackpad samples directly.
+         * Joystick events have no WINDOW property. Read them only from our
+         * own Screen context while the host has enabled input forwarding. */
+        if(type==SCREEN_EVENT_JOYSTICK && touch){
+            int axes[3]={0},buttons=0;
+            long long timestamp=0;
+            if(screen_get_event_property_iv(event,SCREEN_PROPERTY_ANALOG0,axes) ||
+               screen_get_event_property_iv(event,SCREEN_PROPERTY_BUTTONS,&buttons))continue;
+            screen_get_event_property_llv(event,SCREEN_PROPERTY_TIMESTAMP,&timestamp);
+            *touch=(BB10ScreenTouch){0,(unsigned)buttons,axes[0],axes[1],timestamp};
+            result=3;
+            break;
+        }
         if(type!=SCREEN_EVENT_KEYBOARD && (!touch || !isTouch))continue;
         if(screen_get_event_property_pv(event,SCREEN_PROPERTY_WINDOW,(void**)&target)){result=-1;break;}
         if(target!=p->window)continue;

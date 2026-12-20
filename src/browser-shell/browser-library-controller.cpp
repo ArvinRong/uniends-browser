@@ -145,7 +145,7 @@ BB10LibraryController::BB10LibraryController(const QString& databasePath,QObject
     ok &=connect(m_worker,SIGNAL(recentLoaded(QVariantList)),this,SIGNAL(recentChanged(QVariantList)));
     ok &=connect(m_worker,SIGNAL(changed(int,bool)),this,SLOT(workerChanged(int,bool)));
     ok &=connect(m_panel,SIGNAL(openRequested(quint64,quint64,quint64,int)),this,SLOT(openRow(quint64,quint64,quint64,int)));
-    ok &=connect(m_panel,SIGNAL(closeRequested(quint64,quint64,quint64)),this,SLOT(hide()));
+    ok &=connect(m_panel,SIGNAL(closeRequested(quint64,quint64,quint64)),this,SLOT(leavePanel()));
     ok &=connect(m_panel,SIGNAL(deleteRecordsRequested(QVariantList)),this,SLOT(removeListRecords(QVariantList)));
     if(!ok || !m_panel->isValid()){puts("FAIL library controller setup");return;}
     m_thread.start();
@@ -249,6 +249,18 @@ void BB10LibraryController::workerChanged(int operation,bool ok)
     }
     const int changedKind=(operation==3 || operation==4?BB10_LIBRARY_HISTORY:BB10_LIBRARY_BOOKMARKS);
     if(ok && m_visible && m_kind==changedKind)show((BB10LibraryKind)m_kind);
+}
+void BB10LibraryController::back()
+{
+    // Let the list unwind selection, search and day filters first.
+    if(m_visible && m_panel && !m_confirm)m_panel->closeClicked();
+}
+void BB10LibraryController::leavePanel()
+{
+    if(!m_visible)return;
+    const bool history=m_kind==BB10_LIBRARY_HISTORY;
+    hide();
+    emit returnToDrawer(history);
 }
 void BB10LibraryController::hide()
 {

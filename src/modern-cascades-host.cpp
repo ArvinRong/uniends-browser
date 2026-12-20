@@ -3,12 +3,16 @@
 #include <clipboard/clipboard.h>
 #include <stdlib.h>
 #include <bb/MemoryInfo>
+#include <bb/device/HardwareInfo>
 #include <bb/LowMemoryWarningLevel>
 #include <bb/cascades/Page>
 #include <bb/cascades/Container>
 #include <bb/cascades/ForeignWindowControl>
 #include <bb/cascades/ActionItem>
 #include <bb/cascades/ActionSet>
+#include <bb/cascades/ContextMenuHandler>
+#include <bb/cascades/ContextMenuShowingEvent>
+#include "browser-shell/browser-shell-icons.h"
 #include <bb/cascades/LayoutUpdateHandler>
 #include <bb/cascades/TouchBehavior>
 #include <bb/cascades/ImageView>
@@ -33,6 +37,14 @@
 #include <bb/cascades/ScreenIdleMode>
 #include <bb/cascades/KeyEvent>
 #include <bb/cascades/FocusPolicy>
+#include <bb/cascades/FocusRetentionPolicy>
+#include <bb/cascades/Navigation>
+#include <bb/cascades/NavigationFocusPolicy>
+#include <bb/cascades/TrackpadHandler>
+#include <bb/cascades/TrackpadEvent>
+#include "bb10-trackpad.h"
+#include "bb10-ime-chord.h"
+#include "bb10-layout-zoom.h"
 #include <bb/cascades/InputType>
 #include <bb/cascades/WebPage>
 #include <bb/cascades/WebPageEventHandler>
@@ -48,6 +60,7 @@
 #include <QtCore/QtConcurrentRun>
 #include <QtGui/QImage>
 #include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
 #include <bb/cascades/PinchEvent>
 #include <bb/cascades/PinchHandler>
 #include <QtCore/QRect>
@@ -115,7 +128,7 @@ static bool applicationIsForeground(){
         && QMetaObject::invokeMethod(app,"isAwake",Qt::DirectConnection,Q_RETURN_ARG(bool,awake)) && fullscreen && awake;
 }
 
-static const int defaultPageZoomPercent=120;
+static const int defaultPageZoomPercent=BB10_DEFAULT_PAGE_ZOOM_PERCENT;
 static const char pagePreferencesFile[]="data/bb10-browser/preferences.ini";
 static const char pageZoomKey[]="browser/pageZoomPercent";
 
@@ -150,6 +163,10 @@ struct Engine {
     int (*pollFds)(void*,int*,int)=0;
     int (*qnx_key)(void*,int,unsigned,unsigned,unsigned);
 
+    int (*pointer)(void*,int,double,double,double,double,int)=0;
+    int (*pointer_link)(void*)=0;
+    int (*padEditor)(void*,int,int)=0;
+    void (*screenPad)(void*,void(*)(void*,unsigned,int,int,long long))=0;
     void (*screenTouch)(void*,void(*)(void*,unsigned,unsigned,int,int,long long),void*)=0;
 
 
@@ -260,6 +277,10 @@ struct Engine {
         drag_threshold=reinterpret_cast<unsigned(*)(void*)>(dlsym(library,"bb10_research_browser_probe_drag_threshold"));
         qnx_key=reinterpret_cast<int(*)(void*,int,unsigned,unsigned,unsigned)>(dlsym(library,"bb10_research_browser_probe_qnx_key"));
 
+        padEditor=reinterpret_cast<decltype(padEditor)>(dlsym(library,"bb10_research_browser_probe_pad_editor"));
+        screenPad=reinterpret_cast<decltype(screenPad)>(dlsym(library,"bb10_research_browser_probe_screen_pad"));
+        pointer_link=reinterpret_cast<decltype(pointer_link)>(dlsym(library,"bb10_research_browser_probe_pointer_link"));
+        pointer=reinterpret_cast<decltype(pointer)>(dlsym(library,"bb10_research_browser_probe_pointer"));
         screenTouch=reinterpret_cast<decltype(screenTouch)>(dlsym(library,"bb10_research_browser_probe_screen_touch"));
 
 
@@ -358,6 +379,7 @@ class ResearchHost : public QObject {
 public:
     ResearchHost(Engine* engine,ForeignWindowControl* control,TextField* address,QObject* parent)
         :QObject(parent),m_engine(engine),m_control(control),m_address(address),m_mode(0),m_shell(0),m_browser(0),m_desktop(false),m_attached(false),m_failed(false),m_contact(false),m_sequence(0),m_owner(OwnerBackground),m_contactStart(0),m_touchLastX(0),m_touchLastY(0) {
+        m_hasTrackpad=bb::device::HardwareInfo().isTrackpadDevice();
         m_memoryInfo=new bb::MemoryInfo(this);
         connect(m_memoryInfo,SIGNAL(lowMemory(bb::LowMemoryWarningLevel::Type)),
                 this,SLOT(systemMemoryWarning(bb::LowMemoryWarningLevel::Type)));
@@ -447,6 +469,147 @@ public:
         return Image();
     }
 
+    void installTrackpad()
+    {
+        if(!m_shell || !m_engine->pointer)return;
+        // Cascades can open its own empty context menu on a long press.
+        // Only our explicit short-click menu has a populated action set.
+        m_padMenuHandler=ContextMenuHandler::create();
+        m_control->setContextMenuHandler(m_padMenuHandler);
+        connect(m_padMenuHandler,SIGNAL(populating(bb::cascades::ContextMenuShowingEvent*)),
+                this,SLOT(padMenuPopulating(bb::cascades::ContextMenuShowingEvent*)),Qt::DirectConnection);
+        connect(m_padMenuHandler,SIGNAL(depopulated()),this,SLOT(padMenuHidden()));
+        TrackpadHandler* pad=TrackpadHandler::create();
+        pad->setConsumeTrackpadEvents(ConsumeTrackpadEvent::Any);
+        if(!connect(pad,SIGNAL(trackpad(bb::cascades::TrackpadEvent*)),
+                    this,SLOT(trackpadInput(bb::cascades::TrackpadEvent*)))){
+            delete pad;
+            return;
+        }
+        m_control->addEventHandler(pad);
+        // Navigation can restart on an ancestor after switching from touch.
+        // It may supply motion, but switch presses stay with the target.
+        TrackpadHandler* wake=TrackpadHandler::create();
+        wake->setConsumeTrackpadEvents(ConsumeTrackpadEvent::None);
+        connect(wake,SIGNAL(trackpad(bb::cascades::TrackpadEvent*)),
+                this,SLOT(trackpadWake(bb::cascades::TrackpadEvent*)));
+        m_shell->page()->content()->addEventHandler(wake);
+        connect(m_control->navigation(),SIGNAL(wantsHighlightChanged(bool)),
+                this,SLOT(pointerNavigationChanged(bool)));
+    }
+    static QByteArray cursorImage(int shape)
+    {
+        QImage image(32,34,QImage::Format_ARGB32_Premultiplied);
+        image.fill(0);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(35,35,35),1.25,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        painter.setBrush(Qt::white);
+        if(shape==2){
+            for(int pass=0;pass<2;++pass){
+                painter.setPen(QPen(pass?Qt::black:Qt::white,pass?1.6:3.8,Qt::SolidLine,Qt::RoundCap));
+                painter.drawLine(16,5,16,29);
+                painter.drawLine(10,4,22,4);
+                painter.drawLine(10,30,22,30);
+            }
+        }else if(shape==1){
+            QPainterPath path;
+            path.moveTo(11,18);
+            path.lineTo(11,4);
+            path.cubicTo(11,0.5,16,0.5,16,4);
+            path.lineTo(16,12);
+            path.cubicTo(17,9,21,10,21,13);
+            path.cubicTo(22,11,26,12,26,15);
+            path.cubicTo(28,13,30,15,30,18);
+            path.cubicTo(30,23,28,27,27,31);
+            path.lineTo(13,31);
+            path.cubicTo(12,27,6,21,4,18);
+            path.cubicTo(2,14,6,13,11,18);
+            path.closeSubpath();
+            painter.drawPath(path);
+            painter.drawLine(16,12,16,17);
+            painter.drawLine(21,13,21,18);
+            painter.drawLine(26,15,26,19);
+        }else{
+            const QPoint tip(2,2),left(9,31),notch(15,21),right(30,18);
+            const QPoint outline[]={tip,left,notch,right};
+            const QPoint shade[]={tip,left,notch};
+            painter.setPen(Qt::NoPen);
+            painter.drawPolygon(outline,4);
+            painter.setBrush(QColor(226,228,230));
+            painter.drawPolygon(shade,3);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(35,35,35),1.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            painter.drawPolygon(outline,4);
+        }
+        painter.end();
+        QByteArray png;
+        QBuffer out(&png);
+        if(!out.open(QIODevice::WriteOnly)||!image.save(&out,"PNG"))return QByteArray();
+        return png;
+    }
+    int pointerShape() const
+    {
+        return m_browser && m_engine->pointer_link ? m_engine->pointer_link(m_browser) : 0;
+    }
+    void showPointer()
+    {
+        const int shape=pointerShape();
+        const bool update=!m_cursor || shape!=m_cursorShape;
+        if(!m_cursor){
+            m_cursor=ImageView::create();
+            m_cursor->setHorizontalAlignment(HorizontalAlignment::Left);
+            m_cursor->setVerticalAlignment(VerticalAlignment::Top);
+            m_cursor->setTouchPropagationMode(TouchPropagationMode::None);
+            m_cursor->setPreferredSize(32,34);
+            m_cursor->navigation()->setFocusPolicy(NavigationFocusPolicy::NotFocusable);
+            m_shell->pageBody()->add(m_cursor);
+        }
+        if(update){
+            QByteArray& png=m_cursorImages[shape];
+            if(png.isEmpty())png=cursorImage(shape);
+            m_cursor->setImage(Image(png));
+            m_cursorShape=shape;
+        }
+        // Anchor the fingertip or arrow tip, including on the last pixel.
+        const int hotX=shape==2?16:shape==1?13:2;
+        const int hotY=shape==2?17:2;
+        bool left=m_pad.x>m_frame.width()-(32-hotX);
+        bool up=m_pad.y>m_frame.height()-(34-hotY);
+        m_cursor->setScaleX(left?-1:1);
+        m_cursor->setScaleY(up?-1:1);
+        m_cursor->setTranslationX(qRound(m_pad.x)-(left?32-hotX:hotX));
+        m_cursor->setTranslationY(qRound(m_pad.y)-(up?34-hotY:hotY));
+        m_cursor->setVisible(true);
+    }
+    void pointerEvent(int action,double dx=0,double dy=0)
+    {
+        if(!m_browser||!m_engine->pointer)return;
+        bool outside=action==BB10PointerLeave || (action==BB10PointerUp && !m_pointerVisible);
+        m_engine->pointer(m_browser,action,outside?-1:m_pad.x,outside?-1:m_pad.y,dx,dy,m_pad.pressed);
+    }
+    void endPointerScroll()
+    {
+        if(m_pad.scrolling)pointerEvent(BB10PointerWheelEnd);
+        m_pad.scrolling=0;
+    }
+    void hidePointer()
+    {
+        m_padPagePress=BB10PadPagePress();
+        m_padWordHeld=false;
+        bb10_pointer_reset_speed(&m_pad,0);
+        if(!m_pointerVisible)return;
+        m_pointerVisible=false;
+        if(m_cursor)m_cursor->setVisible(false);
+        endPointerScroll();
+        m_pad.toolbarPress=0;
+        // Losing focus must not complete a click on the previous link.
+        pointerEvent(BB10PointerLeave);
+        if(m_pad.pressed){
+            m_pad.pressed=0;
+            pointerEvent(BB10PointerUp);
+        }
+    }
     void configurePageWordNative()
     {
         if(!m_engine->prepare_page_word || !m_engine->extend_page_word || !m_engine->page_word_status ||
@@ -533,6 +696,7 @@ public:
         QScopedValueRollback<bool> delivery(m_deliveringNativeTouch);
         m_deliveringNativeTouch=true;
         if(phase==0){
+            hidePointer();
             if(m_nativeContacts.contains(id))return;
             if(m_nativeContacts.isEmpty()){
                 if(m_contact)endTouchGesture("screen-route-down");
@@ -570,7 +734,10 @@ public:
             if(phase==2){
                 if(m_pinchActive)finishPinch();
                 m_nativeContacts.remove(id);
-                if(m_nativeContacts.isEmpty())resetScreenTouch();
+                if(m_nativeContacts.isEmpty()){
+                    resetScreenTouch();
+                    QTimer::singleShot(0,this,SLOT(restorePointerRoute()));
+                }
                 return;
             }
             if(m_nativeContacts.size()!=2 || m_nativePinchBlocked)return;
@@ -603,7 +770,11 @@ public:
         m_nativePinchBlocked=false;
     }
     int webInputTypes() const {
-        return InputType::Keyboard | (m_nativeTouchEnabled ? InputType::Touch : InputType::None);
+        // Forwarding a type yields the corresponding Cascades session.
+        // On Classic the focused control owns both TrackpadHandler and
+        // KeyListener. Only touch goes directly to the child Screen window.
+        return bb10_web_input_mask(m_hasTrackpad,m_nativeTouchEnabled,
+                                   InputType::Keyboard,InputType::Touch);
     }
     void applyInputRouting(){
         if(!m_browser)return;
@@ -629,6 +800,12 @@ public:
             return;
         }
         if(previous==OwnerWeb){
+            resetPadEditor();
+            m_padMotion.motionSource=0;
+            m_lastScreenPad=0;
+            m_screenSwitch=false;
+            m_padSource=0;
+            hidePointer();
             endTouchGesture("owner-change");
             releaseHeldKeys("owner-change");
 
@@ -658,14 +835,398 @@ public:
     /* Keys still held when the page stops owning input must not come back as
      * stuck modifiers (Alt held while a dialog opened, for example). */
     void releaseHeldKeys(const char* reason){
-        if(m_downKeys.isEmpty())return;
-
-        for(QSet<unsigned>::const_iterator it=m_downKeys.constBegin();it!=m_downKeys.constEnd();++it)
+        // Release a language chord to the IMF session that saw its press,
+        // before the native editor, toolbar or another application takes over.
+        const BB10IMEChord held=m_imeChord;
+        m_imeChord=BB10IMEChord();
+        QSet<unsigned> keys;
+        keys.swap(m_downKeys);
+        if(held.returnHeld){
+            keys.remove(KEYCODE_RETURN);
+            if(m_engine->physical_key)
+                m_engine->physical_key(m_browser,0,KEYCODE_RETURN,KEYCODE_RETURN,KEYMOD_ALT,4u);
+        }
+        if(held.altCap && m_engine->physical_key &&
+           m_engine->physical_key(m_browser,0,held.altCap,held.altCap,0,0))
+            keys.remove(held.altCap);
+        for(QSet<unsigned>::const_iterator it=keys.constBegin();it!=keys.constEnd();++it)
             if(m_engine->qnx_key)m_engine->qnx_key(m_browser,0,*it,*it,0);
-
-        m_downKeys.clear();
+    }
+    static void consumeScreenPad(void* data,unsigned buttons,int dx,int dy,long long timestamp)
+    {
+        ResearchHost* host=static_cast<ResearchHost*>(data);
+        if(!host || !host->acceptsPagePointer())return;
+        const long long now=monotonicMilliseconds();
+        const long long sample=screenTouchTime(timestamp,now);
+        if(sample>=0 && sample<host->m_nativeTouchSince)return;
+        const bool down=buttons!=0;
+        const long long when=sample>=0?sample:now;
+        if(bb10_pad_accept_motion(&host->m_padMotion,2,dx,dy,now)){
+            if(!host->m_lastScreenPad)host->dispatchPad(TrackpadEventType::Begin,0,0,when);
+            host->m_lastScreenPad=now;
+            host->dispatchPad(TrackpadEventType::Move,dx,dy,when);
+        }
+        if(down!=host->m_screenSwitch){
+            host->m_screenSwitch=down;
+            if((down && !host->m_padSource) || (!down && host->m_padSource==2)){
+                host->m_padSource=down?2:0;
+                host->dispatchPad(down?TrackpadEventType::Press:TrackpadEventType::Release,0,0,when);
+            }
+        }
     }
 public slots:
+    void clearPadGrips()
+    {
+        if(!m_padGrips)return;
+        m_padGrips=false;
+        if(m_pageWordNativeSerial)return;
+        for(int i=0;i<2;++i){
+            m_pageGripMarker[i]->setVisible(false);
+            m_pageGripStem[i]->setVisible(false);
+        }
+    }
+    void resetPadEditor()
+    {
+        m_padField=m_padSelecting=m_editSwitch=m_padHeld=m_padPending=false;
+        m_padInspectAt=0;
+        m_padDistance=0;
+        clearPadGrips();
+    }
+    void sendPadEdit(int op,int steps=1)
+    {
+        if(!m_browser || !m_engine->padEditor)return;
+        m_padInspectAt=0;
+        m_padEditCommit=m_engine->commit_serial(m_browser);
+        m_padPending=m_engine->padEditor(m_browser,op,steps)!=0;
+        m_padDeadline=monotonicMilliseconds()+900;
+    }
+    void beginPadSelection()
+    {
+        if(!m_editSwitch || m_padHeld || !m_padField || !acceptsPagePointer())return;
+        m_padHeld=m_padSelecting=true;
+        sendPadEdit(PadAnchor);
+    }
+    void padEditorPump()
+    {
+        const long long now=monotonicMilliseconds();
+        if(m_lastScreenPad && !m_screenSwitch && now-m_lastScreenPad>90){
+            m_lastScreenPad=0;
+            endPointerScroll();
+            bb10_pointer_reset_speed(&m_pad,0);
+        }
+        if(!m_padField && !m_padPending && !m_padInspectAt)return;
+        if(!m_browser || !webInteractionAllowed() || m_engine->commit_serial(m_browser)!=m_padEditCommit){
+            resetPadEditor();
+            return;
+        }
+        if(m_padInspectAt && now>=m_padInspectAt){
+            m_padInspectAt=0;
+            if(!m_fccSerial && !m_contact && !m_pad.pressed)sendPadEdit(PadInspect);
+        }
+        if(m_padPending){
+            const int state=m_engine->padEditor(m_browser,-1,0);
+            if(state<0 && now<m_padDeadline)return;
+            m_padPending=false;
+            if(state<=0){
+                const bool resume=m_padField;
+                resetPadEditor();
+                if(resume && acceptsPagePointer())pointerNavigationChanged(true);
+                return;
+            }
+            m_padField=true;
+            m_padSelecting=state==2 || state==3;
+            if(!m_padSelecting)clearPadGrips();
+            hidePointer();
+        }
+        if(m_editSwitch && now-m_editPressedAt>=420)beginPadSelection();
+        if(!m_padSelecting || m_pageWordNativeSerial || !m_engine->selection_geometry ||
+           !m_pageGripMarker[0] || m_padPending)return;
+        BB10SelectionGeometry g;
+        if(!m_engine->selection_geometry(m_browser,&g) || !g.editable || !g.type)return;
+        if(m_padGrips && m_padGeometry==g.identifier)return;
+        m_padGeometry=g.identifier;
+        if(!m_pageGripAssetChecked){
+            m_pageGripAssetChecked=true;
+            Image knob=pageGripImage();
+            m_pageGripAssetAvailable=!knob.isNull();
+            if(m_pageGripAssetAvailable)for(int i=0;i<2;++i)m_pageGripMarker[i]->setImage(knob);
+        }
+        if(!m_pageGripAssetAvailable)return;
+        m_padGrips=true;
+        for(int i=0;i<2;++i){
+            const int x=i?g.end_x:g.start_x,y=i?g.end_y:g.start_y,h=i?g.end_height:g.start_height;
+            const bool visible=(!i || g.type==2) && x>=0 && x<m_frame.width() && h>0 && y+h>0 && y<m_frame.height()-11;
+            if(visible){
+                const int top=qMax(0,y),bottom=qMin(int(m_frame.height())-11,y+h+36);
+                m_pageGripStem[i]->setTranslationX(x-1);
+                m_pageGripStem[i]->setTranslationY(top);
+                m_pageGripStem[i]->setPreferredSize(2,bottom-top);
+                m_pageGripMarker[i]->setTranslationX(x-10);
+                m_pageGripMarker[i]->setTranslationY(bottom-11);
+            }
+            m_pageGripMarker[i]->setVisible(visible);
+            m_pageGripStem[i]->setVisible(visible);
+        }
+    }
+    void padMenuPopulating(bb::cascades::ContextMenuShowingEvent* event)
+    {
+        if(event && !m_padMenu){
+            event->abort();
+            if(m_editSwitch && m_padField)beginPadSelection();
+        }
+    }
+    void showPadMenu()
+    {
+        if(m_padMenu || !m_engine->edit || !m_padField)return;
+        m_padMenu=ActionSet::create();
+        struct Entry { const char* label; int command; ShellIcons::Icon icon; };
+        const Entry items[]={
+            {"Select",5,ShellIcons::EditSelect},
+            {"Copy",1,ShellIcons::EditCopy},
+            {"Cut",2,ShellIcons::EditCut},
+            {"Paste",3,ShellIcons::EditPaste},
+            {"Select All",4,ShellIcons::EditAll}
+        };
+        for(const Entry& entry:items){
+            ActionItem* item=ActionItem::create().title(QCoreApplication::translate("BB10BrowserShell",entry.label));
+            item->setProperty("padCommand",entry.command);
+            item->setImage(ShellIcons::image(entry.icon));
+            if(entry.command==3)item->setEnabled(clipboardHasPlainText());
+            connect(item,SIGNAL(triggered()),this,SLOT(padMenuAction()));
+            m_padMenu->add(item);
+        }
+        m_control->addActionSet(m_padMenu);
+        m_control->showContextMenu();
+    }
+    void padMenuAction()
+    {
+        if(!sender() || !m_browser || !m_engine->edit || !m_padField ||
+            m_engine->commit_serial(m_browser)!=m_padEditCommit)return;
+        const int action=sender()->property("padCommand").toInt();
+        if(action==5){
+            m_padSelecting=true;
+            m_padDistance=0;
+            sendPadEdit(PadAnchor);
+            return;
+        }
+        if(action>=1 && action<=4)m_engine->edit(m_browser,action);
+        m_padSelecting=false;
+        clearPadGrips();
+        sendPadEdit(PadFinish);
+    }
+    void padMenuHidden()
+    {
+        if(m_padMenu)QTimer::singleShot(0,this,SLOT(releasePadMenu()));
+    }
+    void releasePadMenu()
+    {
+        if(!m_padMenu)return;
+        ActionSet* menu=m_padMenu;
+        m_padMenu=0;
+        m_control->removeActionSet(menu);
+        menu->deleteLater();
+        restorePointerRoute();
+    }
+    void editorStroke(TrackpadEventType::Type type,double dx,double dy,long long now)
+    {
+        if(type==TrackpadEventType::Begin || type==TrackpadEventType::End){
+            m_padDistance=0;
+        }else if(type==TrackpadEventType::Press){
+            m_editPressedAt=now;
+            m_editSwitch=true;
+            m_padHeld=false;
+        }else if(type==TrackpadEventType::Release && m_editSwitch){
+            if(now-m_editPressedAt>=420)beginPadSelection();
+            m_editSwitch=false;
+            if(!m_padHeld)showPadMenu();
+        }else if(type==TrackpadEventType::Move){
+            if(m_editSwitch && !m_padHeld)return;
+            const int direction=qAbs(dx)>=qAbs(dy)?(dx<0?PadLeft:PadRight):(dy<0?PadUp:PadDown);
+            if(m_padDirection!=direction){m_padDirection=direction;m_padDistance=0;}
+            m_padDistance+=qMax(qAbs(dx),qAbs(dy));
+            const int step=direction<=PadRight?12:24;
+            if(m_padDistance<step)return;
+            const int count=qMin(6,int(m_padDistance/step));
+            m_padDistance-=count*step;
+            if(direction>PadRight && m_verticalIssued)return;
+            m_verticalIssued=direction>PadRight;
+            sendPadEdit(direction,count);
+        }
+        if(type==TrackpadEventType::End || type==TrackpadEventType::Begin)m_verticalIssued=false;
+    }
+public slots:
+    bool acceptsPagePointer()
+    {
+        return !m_padMenu && m_shell && m_engine->pointer && webInteractionAllowed() && !sessionWindowPending()
+            && !m_contact && m_nativeContacts.isEmpty() && !m_pinchActive && !m_fccSerial
+            && !m_pageWordNativeSerial && !(m_pageWordViaPad && m_pageWordPending)
+            && !m_shell->toolbarFocused();
+    }
+    void trackpadWake(bb::cascades::TrackpadEvent* event)
+    {
+        if(!event || !acceptsPagePointer() || (!event->isBegin() && !event->isMove()))return;
+        if(!m_control->isFocused() || m_owner!=OwnerWeb)restorePointerRoute();
+        // A motion reaching only the parent must not be lost. It may also
+        // pass through the child handler, so arbitrate like a second source.
+        const long long now=monotonicMilliseconds();
+        if(event->isMove() && bb10_pad_accept_motion(&m_padMotion,3,event->deltaX(),event->deltaY(),now))
+            dispatchPad(TrackpadEventType::Move,event->deltaX(),event->deltaY(),now);
+    }
+    void pointerNavigationChanged(bool active)
+    {
+        // The first stroke after touching the screen may be used entirely
+        // to reactivate spatial navigation. Its target still needs a cursor.
+        if(!active || m_padField || m_pointerVisible || !acceptsPagePointer())return;
+        const int w=int(m_frame.width()),h=int(m_frame.height());
+        if(w<2 || h<2)return;
+        bb10_pointer_bounds(&m_pad,w,h);
+        m_pointerVisible=true;
+        pointerEvent(BB10PointerEnter);
+        showPointer();
+    }
+    void restorePointerRoute()
+    {
+        if(!acceptsPagePointer())return;
+        if(!m_control->isFocused())m_control->requestFocus();
+        if(m_control->isFocused() && m_owner!=OwnerWeb)setInputOwner(OwnerWeb,"trackpad-resume");
+    }
+    void trackpadInput(bb::cascades::TrackpadEvent* event)
+    {
+        if(!event)return;
+        const TrackpadEventType::Type type=event->trackpadEventType();
+        const long long now=monotonicMilliseconds();
+        if(type==TrackpadEventType::Move &&
+            !bb10_pad_accept_motion(&m_padMotion,1,event->deltaX(),event->deltaY(),now))return;
+        if(type==TrackpadEventType::Press){
+            if(m_padSource)return;
+            m_padSource=1;
+        }
+        if(type==TrackpadEventType::Release || type==TrackpadEventType::Cancel){
+            if(m_padSource==2)return;
+            m_padSource=0;
+        }
+        const QTime stamp=event->timestamp();
+        const long long sample=stamp.isValid()?QTime(0,0).msecsTo(stamp):now;
+        dispatchPad(type,event->deltaX(),event->deltaY(),sample);
+    }
+    // Return false only when a normal mouse click or drag should continue.
+    bool resolvePadPagePress(double& dx,double& dy,bool release)
+    {
+        if(!m_padPagePress.serial)return false;
+        if(!acceptsPagePointer() || !m_pointerVisible || m_padField ||
+           m_engine->commit_serial(m_browser)!=m_padPagePress.commit ||
+           m_sequence!=m_padPagePress.serial){
+            m_padPagePress=BB10PadPagePress();
+            return true;
+        }
+        const int status=m_padPagePress.prepared ?
+            m_engine->page_word_status(m_browser,m_padPagePress.serial) : -1;
+        const BB10PagePressAction action=bb10_pad_page_press(&m_padPagePress,
+            monotonicMilliseconds(),dx,dy,release,status);
+        if(action==PadWait)return true;
+        if(action==PadLookup){
+            m_engine->prepare_page_word(m_browser,qRound(m_pad.x),qRound(m_pad.y),m_padPagePress.serial);
+            return true;
+        }
+        const BB10PadPagePress press=m_padPagePress;
+        m_padPagePress=BB10PadPagePress();
+        if(action==PadSelectWord){
+            hidePointer();
+            m_padWordHeld=!press.released;
+            beginPageWord(true);
+            return true;
+        }
+        if(action==PadDiscard)return true;
+        if(action==PadDrag){dx=press.dx;dy=press.dy;}
+        m_pad.pressed=1;
+        pointerEvent(BB10PointerDown);
+        return false;
+    }
+    void dispatchPad(TrackpadEventType::Type type,double rawX,double rawY,long long sample)
+    {
+        m_seenPad=true;
+        if(m_padWordHeld){
+            // The on-screen grips alone can move a document selection.
+            if(type==TrackpadEventType::Release || type==TrackpadEventType::Cancel)
+                m_padWordHeld=false;
+            return;
+        }
+        const int w=int(m_frame.width()),h=int(m_frame.height());
+        if(type==TrackpadEventType::Cancel){
+            m_editSwitch=false;
+            hidePointer();
+            return;
+        }
+        if(m_fccSerial && !m_contact && !m_fccComposing && webInteractionAllowed() &&
+            (type==TrackpadEventType::Begin || type==TrackpadEventType::Move || type==TrackpadEventType::Press)){
+            fccHide();
+            setInputOwner(OwnerWeb,"pad-editor");
+            m_padField=true;
+            sendPadEdit(PadInspect);
+        }
+        if(w<2 || h<2 || !acceptsPagePointer()){
+            hidePointer();
+            return;
+        }
+        if(!m_control->isFocused() || m_owner!=OwnerWeb)restorePointerRoute();
+        if(m_padPagePress.serial){
+            if(type!=TrackpadEventType::Move && type!=TrackpadEventType::Release)return;
+            if(resolvePadPagePress(rawX,rawY,type==TrackpadEventType::Release))return;
+        }
+        if(m_padField){
+            editorStroke(type,rawX,rawY,monotonicMilliseconds());
+            return;
+        }
+        if(type==TrackpadEventType::End){
+            bb10_pointer_reset_speed(&m_pad,0);
+            endPointerScroll();
+            return;
+        }
+        if(type==TrackpadEventType::Release && !m_pad.pressed && !m_pad.toolbarPress)return;
+        if(type==TrackpadEventType::Begin)bb10_pointer_reset_speed(&m_pad,sample);
+        bb10_pointer_bounds(&m_pad,w,h);
+        if(!m_pointerVisible){
+            m_pointerVisible=true;
+            pointerEvent(BB10PointerEnter);
+        }
+        if(type==TrackpadEventType::Move){
+            const double x=m_pad.x,y=m_pad.y;
+            double dx=0,dy=0;
+            bb10_trackpad_motion(&m_pad,w,h,rawX,rawY,sample,&dx,&dy);
+            if(m_pad.x!=x || m_pad.y!=y)pointerEvent(BB10PointerMove,m_pad.x-x,m_pad.y-y);
+            if(dx || dy){
+                pointerEvent(BB10PointerWheel,dx,dy);
+                m_pad.scrolling=1;
+            }else endPointerScroll();
+        }else if(type==TrackpadEventType::Press && !m_pad.pressed && !m_pad.toolbarPress){
+            endPointerScroll();
+            if(!bb10_pointer_press(&m_pad,h)){
+                if(m_pageGripHit[0] && !m_pageWordPending && !m_padPending){
+                    m_pad.pressed=0;
+                    m_padInspectAt=0;
+                    if(!++m_sequence)++m_sequence;
+                    m_padPagePress.serial=m_sequence;
+                    m_padPagePress.onText=pointerShape()==2;
+                    m_padPagePress.commit=m_engine->commit_serial(m_browser);
+                    m_padPagePress.started=monotonicMilliseconds();
+                }else pointerEvent(BB10PointerDown);
+            }
+        }else if(type==TrackpadEventType::Release){
+            if(m_pad.toolbarPress){
+                hidePointer();
+                m_pad.y=qMax(0,h-84);
+                m_shell->focusToolbarFromWeb(m_pad.x/w);
+                return;
+            }
+            m_pad.pressed=0;
+            pointerEvent(BB10PointerUp);
+            if(m_engine->padEditor){
+                m_padEditCommit=m_engine->commit_serial(m_browser);
+                m_padInspectAt=monotonicMilliseconds()+65;
+            }
+        }
+        if(m_pointerVisible)showPointer();
+    }
     void systemMemoryWarning(bb::LowMemoryWarningLevel::Type level)
     {
         if(level<bb::LowMemoryWarningLevel::Clear || level>bb::LowMemoryWarningLevel::HighPriority)return;
@@ -732,6 +1293,7 @@ public slots:
                 m_nativeTouchEnabled=true;
                 m_nativeTouchSince=monotonicMilliseconds();
                 m_engine->screenTouch(m_browser,consumeScreenTouch,this);
+                if(m_engine->screenPad)m_engine->screenPad(m_browser,consumeScreenPad);
             }
             m_control->setForwardedInputTypes(routeToPage?webInputTypes():InputType::None);
 
@@ -740,7 +1302,7 @@ public slots:
         syncShellCapabilities();
     }
     void layoutChanged(const QRectF& frame) {
-        if(frame.size()!=m_frame.size())pinchCancelled();
+        if(frame.size()!=m_frame.size()){hidePointer();pinchCancelled();}
         m_frame=frame;
         int width=(int)frame.width(),height=(int)frame.height();if(width<=0||height<=0)return;
         if(m_failed || m_switchingSession)return;
@@ -793,6 +1355,17 @@ public slots:
     }
     void attached(screen_window_t window,const QString& group,const QString& id){
         if(!window || group!=m_control->windowGroup() || id!=m_control->windowId())return;
+        // Screen's default sensitivity transfers input focus on touch-up,
+        // independently of Control::isFocused(). Prevent that transfer before
+        // showing each new child (including after a private session switch).
+        if(m_hasTrackpad){
+            const int sensitivity=SCREEN_SENSITIVITY_NO_FOCUS;
+            screen_context_t context=0;
+            if(screen_get_window_property_pv(window,SCREEN_PROPERTY_CONTEXT,(void**)&context) ||
+               !context || screen_set_window_property_iv(window,SCREEN_PROPERTY_SENSITIVITY,&sensitivity) ||
+               screen_flush_context(context,0))
+                puts("FAIL setting non-focusing trackpad child");
+        }
         m_sessionWindow=window;
         m_attached=true;if(m_browser && (!m_shell || !m_shell->homeVisible()) && !m_engine->visible(m_browser,1))puts("FAIL showing research child window");
         if(m_sessionGeneration)QTimer::singleShot(0,this,SLOT(sessionWindowBound()));
@@ -873,7 +1446,10 @@ public slots:
         const bool responsive=m_contact || needsResponsiveDispatch();
         const long long deadline=monotonicMilliseconds()+4;
         for(int i=0;i<8;++i){
-            if(!m_engine->iterate(m_browser))return;
+            const bool more=m_engine->iterate(m_browser);
+            // A WebProcess hit test may arrive after the finger stops moving.
+            if(m_pointerVisible && m_cursorShape!=pointerShape())showPointer();
+            if(!more)return;
             if(monotonicMilliseconds()>=deadline){
                 // Return from the Qt callback so pending touch input can
                 // run before another batch of synchronous Screen operations.
@@ -885,6 +1461,7 @@ public slots:
         if(m_pageGripSide>=0)scheduleEnginePump();
     }
     void pump(){
+        padEditorPump();
 
         if((m_contact || !m_nativeContacts.isEmpty()) && monotonicMilliseconds()-m_contactLastActivity>8000){
             endTouchGesture("timeout");
@@ -1057,13 +1634,15 @@ public slots:
         m_dialogs->sync(request);
     }
 
-    void beginPageWord()
+    void beginPageWord(bool fromPad=false)
     {
-        // Cancel the contact WPE saw on down before applying the DOM range.
-        // Even when the word is in a link, release only completes selection.
-        m_engine->touch(m_browser,3,m_sequence,m_touchLastX,m_touchLastY);
+        // Only touch sent a down. Trackpad presses are deferred until we
+        // know whether they are clicks, drags or word selections.
+        if(!fromPad)m_engine->touch(m_browser,3,m_sequence,m_touchLastX,m_touchLastY);
         closePageWordNative();
-        m_pageWordTracking=true;
+        m_pageWordViaPad=fromPad;
+        m_pageWordNativeRequested=false;
+        m_pageWordTracking=!fromPad;
         m_pageWordPending=m_sequence;
         m_pageWordCommit=m_engine->commit_serial(m_browser);
         m_pageWordSentX=(int)m_touchDownX;m_pageWordSentY=(int)m_touchDownY;
@@ -1077,6 +1656,10 @@ public slots:
     void pageWordPump()
     {
         if(!m_pageGripHit[0])return;
+        if(m_padPagePress.serial){
+            double dx=0,dy=0;
+            resolvePadPagePress(dx,dy,false);
+        }
         const long long now=monotonicMilliseconds();
         if(m_pageWordShareDeadline && now>=m_pageWordShareDeadline){
             m_pageWordShareDeadline=0;
@@ -1084,6 +1667,7 @@ public slots:
             m_pageWordShare=0;
         }
         if(!webInteractionAllowed()){
+            m_padWordHeld=false;
             closePageWordNative();
             m_pageWordPending=0;
             return;
@@ -1107,19 +1691,21 @@ public slots:
         const int status=m_engine->page_word_status(m_browser,m_pageWordPending);
         if(status==0 || (status<0 && now>=m_pageWordDeadline) ||
             m_engine->commit_serial(m_browser)!=m_pageWordCommit){
+            m_padWordHeld=false;
             m_pageWordPending=0;
             return;
         }
         if(status!=2)return;
 
         const int x=(int)m_touchLastX,y=(int)m_touchLastY;
-        if(qAbs(x-m_touchDownX)>16 || qAbs(y-m_touchDownY)>16)
+        const bool holding=m_pageWordViaPad?m_padWordHeld:m_contact;
+        if(!m_pageWordViaPad && (qAbs(x-m_touchDownX)>16 || qAbs(y-m_touchDownY)>16))
             m_pageWordDragging=true;
-        if(m_pageWordDragging && (qAbs(x-m_pageWordSentX)>=6 || qAbs(y-m_pageWordSentY)>=6)){
+        if(!m_pageWordViaPad && m_pageWordDragging && (qAbs(x-m_pageWordSentX)>=6 || qAbs(y-m_pageWordSentY)>=6)){
             m_pageWordSentX=x;m_pageWordSentY=y;
             m_pageWordDeadline=now+650;
             m_engine->extend_page_word(m_browser,x,y,m_pageWordPending);
-        }else if(m_contact && !m_pageWordDragging && m_pageWordHoldStage<3 && m_engine->expand_page_word){
+        }else if(holding && !m_pageWordDragging && m_pageWordHoldStage<3 && m_engine->expand_page_word){
             // Give every range a full second after WebKit confirms it is active.
             if(!m_pageWordNextStageAt)m_pageWordNextStageAt=now+1000;
             else if(now>=m_pageWordNextStageAt){
@@ -1129,7 +1715,7 @@ public slots:
                 m_engine->expand_page_word(m_browser,m_pageWordPending,m_pageWordHoldStage);
 
             }
-        }else if(!m_contact){
+        }else if(!holding){
             if(!m_pageWordNativeRequested){
                 m_pageWordNativeRequested=true;
                 m_pageWordDeadline=now+650;
@@ -1654,6 +2240,12 @@ public slots:
         m_fccPage=new WebPage(this);
         m_fccView=new WebView(m_fccPage,m_fccBox);
         m_fccView->setOverlapTouchPolicy(OverlapTouchPolicy::Allow);
+        if(m_engine->padEditor){
+            TrackpadHandler* pad=TrackpadHandler::create();
+            pad->setConsumeTrackpadEvents(ConsumeTrackpadEvent::Any);
+            connect(pad,SIGNAL(trackpad(bb::cascades::TrackpadEvent*)),this,SLOT(trackpadInput(bb::cascades::TrackpadEvent*)));
+            m_fccView->addEventHandler(pad);
+        }
         m_fccPage->setParent(m_fccView);
         m_fccView->setPreferredWidth(m_frame.width());
         m_fccView->setPreferredHeight(m_frame.height());
@@ -1688,10 +2280,11 @@ public slots:
             "if(e.selectionStart!==a||e.selectionEnd!==b)e.setSelectionRange(a,b);}"
             "function editorChanged(event){updateMirrorInk(field);if(navigator.cascades)"
             "navigator.cascades.postMessage(event&&event.type==='input'?'fcc-input':'fcc-update');}"
-            "function installField(multiline){"
+            "function installField(multiline,predictive){"
             "if(multiline!==(field.tagName==='TEXTAREA')){var next=document.createElement(multiline?'textarea':'input');"
             "next.id='mirror';next.tabIndex=-1;field.parentNode.replaceChild(next,field);field=next;}"
-            "field.setAttribute('spellcheck','false');"
+            "field.setAttribute('spellcheck',predictive?'true':'false');"
+            "field.setAttribute('autocorrect',predictive?'on':'off');"
             "field.oncompositionstart=function(){field.composing=true;};"
             "field.oncompositionend=function(){field.composing=false;editorChanged();};"
             "field.oninput=editorChanged;"
@@ -1953,12 +2546,16 @@ public slots:
     {
         // The overlay can borrow the system session without changing DOM
         // focus. Restore the service's target after WPE regains Screen focus.
-        if(m_fccSerial && m_fccNativeContact && m_engine->reclaim_ime){
+        // focusMirror() takes keyboard focus before the first edit or second tap.
+        // A trackpad handoff can therefore precede m_fccNativeContact.
+        if(m_fccSerial && (m_fccNativeContact || m_owner==OwnerNativeEditor ||
+                           m_fccInitScript.isEmpty()) && m_engine->reclaim_ime){
             m_fccResumeIme=true;
             m_fccResumeImeCommit=m_fccCommit;
         }
         if(m_fccSerial && m_engine->fcc_clear)m_engine->fcc_clear(m_browser,m_fccSerial);
         m_fccPending=m_fccSerial=m_fccStage=0;
+        m_fccComposing=false;
         m_fccPrimeHoldMs=0;
         m_nativeFieldContact=false;
         m_fccInitQuery=m_fccRangeQuery=m_fccRestoreQuery=0;
@@ -1998,7 +2595,7 @@ public slots:
         if(m_fccSerial || m_pageWordNativeSerial || m_owner!=OwnerWeb || !m_control->isFocused() ||
             !webInteractionAllowed())return;
         m_fccResumeIme=false;
-        const int restored=m_engine->reclaim_ime(m_browser);
+        m_engine->reclaim_ime(m_browser);
 
     }
 
@@ -2189,7 +2786,8 @@ public slots:
         const char* align=alignment=="right"?"right":alignment=="center"?"center":alignment=="end"?"end":"start";
         const bool multiline=fields[28]=="TEXTAREA";
         m_fccInitialScrollTop=fields[34].toDouble();
-        code<<"(function(){var e=installField("<<(multiline?"true":"false")<<"),width="<<m_fccBounds.width()<<";"
+        const bool predictive=fields.size()>41 && fields[41]=="1";
+        code<<"(function(){var e=installField("<<(multiline?"true":"false")<<","<<(predictive?"true":"false")<<"),width="<<m_fccBounds.width()<<";"
             <<"if(!e||Math.abs(innerWidth*devicePixelRatio-width)>5)return 'not-ready';"
             <<"var u=innerWidth/width;function p(n){return n*u+'px'};var h="<<field.height()
             <<",font="<<fields[10].toDouble()*scale<<",line=Math.min(h,Math.max(1,font*1.1));"
@@ -2471,10 +3069,14 @@ public slots:
     void libraryReady(bool){if(m_shell && m_browser)syncShellCapabilities();else if(m_shell)m_shell->setCapabilities(baseShellCapabilities());}
     void shellRestoreWebFocus(){if(m_shell && !m_shell->homeVisible() && !m_shell->libraryVisible() && !sessionWindowPending())m_control->requestFocus();}
     void shellFocusChanged(bool focused){
+        if(!focused){
+            hidePointer();
+            if(m_contact && !m_pageWordTracking)QTimer::singleShot(0,this,SLOT(restorePointerRoute()));
+        }
         /* Focus moving away from the page is a different owner, not just a
          * "web focus = 0": exactly one place decides, so the address bar and
          * the engine cannot both believe they are receiving keys. */
-        if(!focused && m_pageWordNativeSerial)return;
+        if(!focused && (m_pageWordNativeSerial || m_padMenu || (m_editSwitch && m_padField)))return;
         if(!focused && m_fccSerial && applicationIsForeground() && !m_address->isFocused()){
             // The native overlay borrows Screen focus; WPE retains the DOM editor.
             setInputOwner(OwnerNativeEditor,"native-editor-focus");
@@ -2566,7 +3168,18 @@ public slots:
     void shellDesktop(bool desired){if(desired!=m_desktop)toggleDesktop();}
     void toggleDesktop(){
         if(!m_browser || !m_engine->set_desktop)return;
-        bool next=!m_desktop;if(!m_engine->set_desktop(m_browser,next?1:0))return;
+        bool next=!m_desktop;
+        // A mode change reloads the document at a different CSS scale.
+        // Retire the previous field and IME lease before changing geometry.
+        endTouchGesture("display-mode");
+        hidePointer();
+        resetPadEditor();
+        dismissEditorPaste();
+        fccHide(false);
+        m_fccResumeIme=false;
+        m_editorCacheValid=false;
+        m_lastEditorTapDownAt=0;
+        if(!m_engine->set_desktop(m_browser,next?1:0))return;
         m_desktop=next;if(m_shell)m_shell->setDesktopMode(m_desktop);else if(m_mode)m_mode->setText(m_desktop?tr("Mobile Version"):tr("Desktop Version"));
         if(m_engine->has_reloadable_uri && m_engine->has_reloadable_uri(m_browser))m_engine->reload(m_browser);
     }
@@ -2576,6 +3189,14 @@ public slots:
 
     void touched(bb::cascades::TouchEvent* event){
         if(!m_browser || !event)return;unsigned phase;
+        if(event->isDown()){
+            m_padMotion.motionSource=0;
+            m_padSource=0;
+            m_screenSwitch=false;
+            m_lastScreenPad=0;
+            resetPadEditor();
+            hidePointer();
+        }
         if(!m_nativeContacts.isEmpty() && !m_deliveringNativeTouch)return;
 
         if(m_pinchActive)return;
@@ -2750,6 +3371,13 @@ public slots:
             if(phase==2 && m_owner==OwnerWeb && !m_control->isFocused())m_control->requestFocus();
         }
         if(phase==2 && m_shell)m_shell->collapseAddressBar();
+        if(phase>=2 && !m_pageWordTracking && m_shell){
+            if(phase==2 && !m_touchMoved && m_seenPad && m_engine->padEditor){
+                m_padEditCommit=m_engine->commit_serial(m_browser);
+                m_padInspectAt=monotonicMilliseconds()+100;
+            }
+            QTimer::singleShot(0,this,SLOT(restorePointerRoute()));
+        }
     }
     void pinchStarted(bb::cascades::PinchEvent* event)
     {
@@ -2935,7 +3563,10 @@ public slots:
         return true;
     }
     void keyed(bb::cascades::KeyEvent* event){
-        if(!event)return;
+        if(!event || (m_shell && m_shell->toolbarFocused()))return;
+        // Stock WebView can bubble an unaccepted key while its IMF is editing.
+        // Never promote the underlying WPE editor on that key (or key-up).
+        if(m_fccSerial && m_owner==OwnerNativeEditor)return;
 
         /* Single delivery point: keys reach the page only while the page owns
          * input. The page-level listener exists for keys that bubbled up from
@@ -2952,9 +3583,20 @@ public slots:
 
         if(!m_control->isFocused() && !(m_keyFromPage && m_shell && !m_address->isFocused()))return;
         /* Remember what is held, so a focus change can release it. */
-        if(event->isPressed())m_downKeys.insert((unsigned)event->keycap());else m_downKeys.remove((unsigned)event->keycap());
+        const bool down=event->isPressed();
+        unsigned cap=(unsigned)event->keycap();
+        unsigned symbol=(unsigned)event->key();
+        if(!cap && (symbol==KEYCODE_LEFT_ALT || symbol==KEYCODE_RIGHT_ALT))cap=symbol;
+        const bool altKey=cap==KEYCODE_LEFT_ALT || cap==KEYCODE_RIGHT_ALT;
+        const BB10ChordAction chord=bb10_ime_chord_key(&m_imeChord,cap,altKey,
+            cap==KEYCODE_RETURN,down,event->isAltPressed());
+        if(chord==BB10ChordRepeat){event->accept();return;}
+        if(down)m_downKeys.insert(cap);else m_downKeys.remove(cap);
 
-        unsigned modifiers=(event->isCtrlPressed()?1u:0u)|(event->isShiftPressed()?2u:0u)|(event->isAltPressed()?4u:0u);
+        const bool switchReturn=chord==BB10ChordReturn;
+        const bool alt=altKey ? down : (switchReturn || event->isAltPressed());
+        if(altKey || switchReturn)symbol=cap;
+        unsigned modifiers=(event->isCtrlPressed()?1u:0u)|(event->isShiftPressed()?2u:0u)|(alt?4u:0u);
         /* The IME owns physical keys whenever it is running. This listener is
          * the fallback for keys that never reach the view's own Screen queue
          * (the poll path goes quiet whenever Screen focus moves), and it used
@@ -2963,8 +3605,7 @@ public slots:
          * state, and it is also how a stray Return could still submit a form.
          * Hand them to the same physical-key sender first; only fall through
          * to WebKit when there is no IMF session or the service refuses. */
-        unsigned symbol=(unsigned)event->key();
-        if(event->isAltPressed() && !event->isCtrlPressed() && symbol==(unsigned)event->keycap()){
+        if(!altKey && !switchReturn && alt && !event->isCtrlPressed() && symbol==cap){
             // Cascades exposes the active Alt layer as a boolean. Let the
             // system's current keyboard layout resolve an untranslated keycap.
             const QString translated=event->toUnicode(bb::cascades::KeyModifier::Alt);
@@ -2972,12 +3613,12 @@ public slots:
                 symbol=translated.at(0).unicode();
         }
         {
-            unsigned qnxModifiers=(event->isShiftPressed()?1u:0u)|(event->isCtrlPressed()?2u:0u)|(event->isAltPressed()?4u:0u);
-            int sent=m_engine->physical_key && m_engine->physical_key(m_browser,event->isPressed()?1:0,(unsigned)event->keycap(),symbol,qnxModifiers,modifiers);
-
-            if(sent){event->accept();return;}
+            unsigned qnxModifiers=(event->isShiftPressed()?KEYMOD_SHIFT:0u)|(event->isCtrlPressed()?KEYMOD_CTRL:0u)|(alt?KEYMOD_ALT:0u);
+            int sent=m_engine->physical_key && m_engine->physical_key(m_browser,down,cap,symbol,qnxModifiers,modifiers);
+            // A rejected language switch must never submit a web form.
+            if(sent || switchReturn){event->accept();return;}
         }
-        int handled=m_engine->qnx_key(m_browser,event->isPressed(),(unsigned)event->keycap(),symbol,modifiers);
+        int handled=m_engine->qnx_key(m_browser,down,cap,symbol,modifiers);
 
         if(handled)event->accept();
     }
@@ -3033,6 +3674,24 @@ public slots:
     }
 
 private:
+    bool m_seenPad=false,m_screenSwitch=false,m_padField=false,m_padSelecting=false,m_editSwitch=false;
+    bool m_padHeld=false,m_padPending=false,m_verticalIssued=false,m_padGrips=false;
+    int m_padSource=0,m_padDirection=0;
+    double m_padDistance=0;
+    bool m_hasTrackpad=false;
+    BB10PadMotion m_padMotion={};
+    long long m_lastScreenPad=0,m_padInspectAt=0,m_padDeadline=0,m_editPressedAt=0;
+    unsigned m_padEditCommit=0;
+    quint64 m_padGeometry=0;
+    ActionSet* m_padMenu=0;
+    ContextMenuHandler* m_padMenuHandler=0;
+    BB10Trackpad m_pad={};
+    BB10PadPagePress m_padPagePress={};
+    bool m_padWordHeld=false,m_pageWordViaPad=false;
+    ImageView* m_cursor=0;
+    bool m_pointerVisible=false;
+    int m_cursorShape=0;
+    QByteArray m_cursorImages[3];
     Engine* m_engine;
     BB10ScriptDialogPresenter* m_dialogs;
     BB10OptionMenuPresenter* m_options;
@@ -3070,6 +3729,7 @@ private:
 
     float m_touchLastX,m_touchLastY;
     QSet<unsigned> m_downKeys;
+    BB10IMEChord m_imeChord={};
 
     BB10BrowserDownloads* m_downloads=0;
 
@@ -3186,7 +3846,7 @@ private:
     long long m_pinchReleased=0;
     bool m_pinchActive=false,m_pinchPreview=false,m_pinchPreviewAttempted=false;
     bool m_pinchBackingRequested=false;
-    int m_pageZoomPercent=100;
+    int m_pageZoomPercent=defaultPageZoomPercent;
     long long m_fccExchangeDeadline=0;
     unsigned m_fccCommit=0,m_fccExchange=0,m_fccExchangeSequence=0;
     int m_fccSampleStart=0,m_fccSampleEnd=0,m_fccExchangeMode=0;
@@ -3210,6 +3870,12 @@ extern "C" __attribute__((visibility("default"))) int bb10_modern_research_gui_r
 
     ForeignWindowControl* view=ForeignWindowControl::create().windowId("bb10-modern-research-view");
     view->setFocusPolicy(FocusPolicy::KeyAndTouch);
+    // A scroll inside the document must not detach its trackpad handler.
+    view->setFocusRetentionPolicyFlags(FocusRetentionPolicy::LoseToFocusable);
+    // The foreign window covers the whole document. Its navigation target
+    // is the pointer, so a system focus rectangle must not tint the page.
+    view->navigation()->setDefaultHighlightEnabled(false);
+    view->navigation()->setFocusPolicy(NavigationFocusPolicy::Focusable);
     view->setHorizontalAlignment(HorizontalAlignment::Fill);view->setVerticalAlignment(VerticalAlignment::Fill);
     view->setLayoutProperties(StackLayoutProperties::create().spaceQuota(1));
 
@@ -3273,6 +3939,8 @@ extern "C" __attribute__((visibility("default"))) int bb10_modern_research_gui_r
             link(QObject::connect(shell,SIGNAL(homeThumbnailChanged(QUrl,QByteArray)),library,SIGNAL(saveThumbnail(QUrl,QByteArray))),"home thumbnail cache");
             link(QObject::connect(library,SIGNAL(recentChanged(QVariantList)),host,SLOT(recentVisitsChanged(QVariantList))),"home history");
             link(QObject::connect(library,SIGNAL(visibleChanged(bool)),shell,SLOT(setLibraryVisible(bool))),"library overlay");
+            link(QObject::connect(shell,SIGNAL(libraryBackRequested()),library,SLOT(back())),"library back");
+            link(QObject::connect(library,SIGNAL(returnToDrawer(bool)),shell,SLOT(returnToLibraryDrawer(bool))),"library drawer");
             link(QObject::connect(shell,SIGNAL(homeRequested()),library,SLOT(hide())),"library home");
             link(QObject::connect(shell,SIGNAL(newTabRequested()),library,SLOT(hide())),"library new tab");
             link(QObject::connect(shell,SIGNAL(tabSelected(int)),library,SLOT(hide())),"library tab");
@@ -3296,6 +3964,7 @@ extern "C" __attribute__((visibility("default"))) int bb10_modern_research_gui_r
         /* Default search engine by UI language until there is a setting:
          * Baidu for Chinese, Bing (the BB10 stock default) otherwise. */
         host->setSearchTemplate(translations->language()==QLatin1String("zh_CN")?QByteArray("https://www.baidu.com/s?wd=%s"):QByteArray("https://www.bing.com/search?q=%s"));
+        host->installTrackpad();
         host->configurePageWordNative();
         host->applyInitialShellState();
     }

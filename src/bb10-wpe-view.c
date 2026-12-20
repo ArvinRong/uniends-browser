@@ -247,10 +247,19 @@ static void finalize(GObject* object)
     BB10WPEView* view=(BB10WPEView*)object;g_free(view->parent_group);g_free(view->window_id);g_free(view->output_group);
     G_OBJECT_CLASS(bb10_wpe_view_parent_class)->finalize(object);
 }
+/* A GLib hit test has link/editable flags but no flag for text runs.
+ * WebCore resolves the actual cursor at the glyph under the pointer. */
+static void set_cursor_from_name(WPEView* view,const char* name)
+{
+    const int shape=(!g_strcmp0(name,"text") || !g_strcmp0(name,"vertical-text")) ? 2 :
+        !g_strcmp0(name,"pointer") ? 1 : 0;
+    g_object_set_data(G_OBJECT(view),"bb10-pointer-shape",GINT_TO_POINTER(shape));
+}
 static void bb10_wpe_view_class_init(BB10WPEViewClass* klass)
 {
     GObjectClass* object=G_OBJECT_CLASS(klass);object->dispose=dispose;object->finalize=finalize;
     WPE_VIEW_CLASS(klass)->render_buffer=render_buffer;
+    WPE_VIEW_CLASS(klass)->set_cursor_from_name=set_cursor_from_name;
 }
 static void bb10_wpe_view_init(BB10WPEView* view) { (void)view; }
 WPEView* bb10_wpe_view_new(WPEDisplay* display,const char* parent_group)

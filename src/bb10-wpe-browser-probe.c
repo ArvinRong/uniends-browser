@@ -1,5 +1,8 @@
 #include "bb10-wpe-view.h"
+#include "bb10-trackpad.h"
+#include "bb10-layout-zoom.h"
 #include <wpe/WebKitWebView.h>
+#include <wpe/WebKitHitTestResult.h>
 #include <wpe/WebKitNetworkSession.h>
 #include <wpe/WebKitSettings.h>
 #include <wpe/WebKitOptionMenu.h>
@@ -71,7 +74,26 @@ typedef struct { WPEDisplay* display;WebKitWebView* webview;WPEView* view;int fi
     /* One recovery per host navigation. A page that fires its beacon on every
      * load would otherwise make us reload forever: each reload is displaced by
      * the same beacon before it can commit. */
-    char* recovered_for; } BrowserProbe;
+    char* recovered_for;
+    int pointer_shape;
+    void (*screen_pad_handler)(void*,unsigned,int,int,long long);
+} BrowserProbe;
+
+static void mouse_target_changed(WebKitWebView* view,WebKitHitTestResult* hit,guint modifiers,gpointer data)
+{
+    (void)view;(void)modifiers;
+    BrowserProbe* b=data;
+    b->pointer_shape=hit && webkit_hit_test_result_context_is_editable(hit) ? 2 :
+        hit && webkit_hit_test_result_context_is_link(hit) ? 1 : 0;
+}
+
+BB10_RESEARCH_API int bb10_research_browser_probe_pointer_link(void* handle)
+{
+    BrowserProbe* b=handle;
+    if(!b)return 0;
+    if(b->pointer_shape || !b->view)return b->pointer_shape;
+    return GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b->view),"bb10-pointer-shape"));
+}
 /* Schemes this shell can actually render. Anything else is another app's
  * business: WebKit has no handler, so the load dies as "unknown protocol" and
  * the user loses the page they were on (seen with baiduboxapp:// from Baidu
@@ -293,6 +315,8 @@ static void load_changed(WebKitWebView* webview,WebKitLoadEvent event,gpointer d
         b->starting_error_page = FALSE;
     }
     else if(event==WEBKIT_LOAD_COMMITTED){
+        b->pointer_shape=0;
+        if(b->view)g_object_set_data(G_OBJECT(b->view),"bb10-pointer-shape",NULL);
         g_object_set_data(G_OBJECT(webview),"bb10-home-snapshot",NULL);
         if(webkit_web_view_get_magnification(webview)!=1.0)webkit_web_view_set_magnification(webview,1.0);
         bb10_script_dialog_page_changed(&b->dialog_policy);
@@ -345,6 +369,12 @@ static void rendered(WPEView* view,WPEBuffer* buffer,gpointer data)
 {(void)view;(void)buffer;((BrowserProbe*)data)->frames++;}
 /* A UA selects a site's server-side variant; zoom additionally changes the
  * CSS viewport. Neither can guarantee that every site has a mobile layout. */
+static void apply_layout_zoom(BrowserProbe* b)
+{
+    const int percent=b->layout_zoom_percent?b->layout_zoom_percent:BB10_DEFAULT_PAGE_ZOOM_PERCENT;
+    const int width=b->view?wpe_view_get_width(b->view):0;
+    bb10_webkit_web_view_set_layout_zoom(b->webview,bb10_layout_zoom(b->desktop,width,percent));
+}
 static void set_desktop_mode(BrowserProbe* b,int desktop)
 {
     static const char mobile[]="Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
@@ -356,15 +386,14 @@ static void set_desktop_mode(BrowserProbe* b,int desktop)
     b->desktop=desktop;
     webkit_settings_set_zoom_text_only(settings, desktop ? FALSE : TRUE);
     if(!desktop)webkit_web_view_set_zoom_level(b->webview,text_zoom);
-    const int percent=b->layout_zoom_percent?b->layout_zoom_percent:100;
-    bb10_webkit_web_view_set_layout_zoom(b->webview,(desktop?0.65:1.0)*percent/100);
+    apply_layout_zoom(b);
 }
 BB10_RESEARCH_API int bb10_research_browser_probe_set_layout_zoom(void* handle,int percent)
 {
     BrowserProbe* b=handle;
     if(!b||!b->webview||percent<50||percent>200)return 0;
     b->layout_zoom_percent=percent;
-    bb10_webkit_web_view_set_layout_zoom(b->webview,(b->desktop?0.65:1.0)*percent/100);
+    apply_layout_zoom(b);
     return 1;
 }
 BB10_RESEARCH_API double bb10_research_browser_probe_magnification(void* handle)
@@ -480,6 +509,7 @@ static void* create_browser(const char* group,const char* id,int width,int heigh
     }
     set_desktop_mode(b,0);
     g_signal_connect(b->webview,"load-changed",G_CALLBACK(load_changed),b);
+    g_signal_connect(b->webview,"mouse-target-changed",G_CALLBACK(mouse_target_changed),b);
     g_signal_connect(b->webview,"load-failed",G_CALLBACK(load_failed),b);
     g_signal_connect(b->webview,"web-process-terminated",G_CALLBACK(web_process_terminated),b);
     g_signal_connect(b->webview,"load-failed-with-tls-errors",G_CALLBACK(load_tls_failed),b);
@@ -516,7 +546,13 @@ BB10_RESEARCH_API void* bb10_research_browser_probe_new_session(const char* grou
     return create_browser(group,id,width,height,mode);
 }
 BB10_RESEARCH_API void bb10_research_browser_probe_resize(void* handle,int width,int height)
-{BrowserProbe* b=handle;if(b && width>0 && height>0)wpe_view_resized(b->view,width,height);}
+{
+    BrowserProbe* b=handle;
+    if(!b || !b->view || width<=0 || height<=0)return;
+    const int old_width=wpe_view_get_width(b->view);
+    wpe_view_resized(b->view,width,height);
+    if(b->desktop && old_width!=width)apply_layout_zoom(b);
+}
 BB10_RESEARCH_API int bb10_research_browser_probe_native_visible(void* handle,int visible)
 {BrowserProbe* b=handle;return b && bb10_wpe_view_set_native_visible(b->view,visible);}
 BB10_RESEARCH_API int bb10_research_browser_probe_focus(void* handle,int focused)
@@ -690,6 +726,95 @@ static gboolean ensure_fcc_world(WebKitWebView* view)
     return TRUE;
 }
 
+/* Editing stays inside the isolated world. Only a small state code leaves
+ * the document, never text, offsets or clipboard contents. */
+static const char pad_editor_script[] =
+    "(op, count) => { "
+    "const n = document.activeElement; "
+    "if (!n || n.disabled || n.readOnly || !(n.tagName === 'TEXTAREA' || "
+    "(n.tagName === 'INPUT' && /^(text|search|url|tel)$/.test(n.type))) || "
+    "n.selectionStart == null) return 0; "
+    "const a = n.selectionStart, b = n.selectionEnd; "
+    "let anchor = n.selectionDirection === 'backward' ? b : a; "
+    "let pos = anchor === a ? b : a; "
+    "const slot = globalThis.bb10Pad || (globalThis.bb10Pad = {}); "
+    "if (op === 0 || op === 6) { "
+    "slot.node = null; "
+    "return a === b ? 1 : 4; "
+    "} "
+    "if (op === 5) { "
+    "slot.node = n; "
+    "slot.anchor = anchor; "
+    "slot.pos = pos; "
+    "return a === b ? 2 : 3; "
+    "} "
+    "const extend = slot.node === n && Math.min(slot.anchor,slot.pos) === a && "
+    "Math.max(slot.anchor,slot.pos) === b; "
+    "if (extend) { "
+    "anchor = slot.anchor; "
+    "pos = slot.pos; "
+    "} else slot.node = null; "
+    "const text = n.value; "
+    "const seg = typeof Intl.Segmenter === 'function' ? "
+    "(slot.segmenter || (slot.segmenter = new Intl.Segmenter(undefined,{granularity:'grapheme'}))).segment(text) : null; "
+    "function step(p,dir) { "
+    "if (dir === 3) return p ? text.lastIndexOf('\\n',p-1)+1 : 0; "
+    "if (dir === 4) { const end=text.indexOf('\\n',p); return end<0?text.length:end; } "
+    "const i = dir === 1 ? p-1 : p; "
+    "if (i<0 || i>=text.length) return p; "
+    "if (seg && seg.containing) { "
+    "const part=seg.containing(i); "
+    "if (part) return dir===1 ? part.index : part.index+part.segment.length; "
+    "} "
+    "if (dir===1) return i>0 && text.codePointAt(i-1)>65535 ? i-1 : i; "
+    "return p+(text.codePointAt(p)>65535?2:1); "
+    "} "
+    "if (!extend && a!==b && op<=2) { "
+    "pos=op===1?a:b; "
+    "--count; "
+    "} else if (!extend && a===b && step(pos,op)===pos) { "
+    "n.blur(); "
+    "return 0; "
+    "} "
+    "while (count-- > 0) { "
+    "const next=step(pos,op); "
+    "if (next===pos) break; "
+    "pos=next; "
+    "} "
+    "if (!extend) anchor=pos; "
+    "else slot.pos=pos; "
+    "n.setSelectionRange(Math.min(pos,anchor),Math.max(pos,anchor),pos<anchor?'backward':'forward'); "
+    "if (document.activeElement!==n) return 0; "
+    "return extend ? (anchor===pos?2:3) : 1; "
+    "} "
+    ;
+
+static void pad_edit_done(GObject* source,GAsyncResult* result,gpointer token)
+{
+    JSCValue* value=webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source),result,NULL);
+    if(token==g_object_get_data(source,"bb10-pad-ticket")){
+        int state=value && jsc_value_is_number(value)?jsc_value_to_int32(value):0;
+        g_object_set_data(source,"bb10-pad-editor",GINT_TO_POINTER(state));
+    }
+    g_clear_object(&value);
+}
+BB10_RESEARCH_API int bb10_research_browser_probe_pad_editor(void* handle,int op,int count)
+{
+    BrowserProbe* b=handle;
+    if(!b || !b->webview)return 0;
+    GObject* view=G_OBJECT(b->webview);
+    if(op<0)return GPOINTER_TO_INT(g_object_get_data(view,"bb10-pad-editor"));
+    if(op>PadFinish || !ensure_fcc_world(b->webview))return 0;
+    unsigned ticket=GPOINTER_TO_UINT(g_object_get_data(view,"bb10-pad-ticket"))+1;
+    g_object_set_data(view,"bb10-pad-ticket",GUINT_TO_POINTER(ticket));
+    g_object_set_data(view,"bb10-pad-editor",GINT_TO_POINTER(-1));
+    char* script=g_strdup_printf("(%s)(%d,%d)",pad_editor_script,op,CLAMP(count,1,6));
+    webkit_web_view_evaluate_javascript(b->webview,script,-1,"bb10-fcc",NULL,NULL,
+        pad_edit_done,GUINT_TO_POINTER(ticket));
+    g_free(script);
+    return 1;
+}
+
 BB10_RESEARCH_API void bb10_research_browser_probe_fcc_snapshot(void* handle,int x,int y,unsigned serial)
 {
     BrowserProbe* b=handle;
@@ -757,7 +882,9 @@ BB10_RESEARCH_API void bb10_research_browser_probe_fcc_snapshot(void* handle,int
         "previous?previous.left:0,previous?previous.top:0,previous?.width||0,previous?.height||0,n.tagName,"
         "parseFloat(s.paddingTop),parseFloat(s.paddingBottom),parseFloat(s.borderTopWidth),parseFloat(s.borderBottomWidth),"
         "lineHeight,n.scrollTop,n.wrap==='off'?0:1,advance,tap,parseFloat(s.wordSpacing)||0,"
-        "encodeURIComponent(s.textTransform),encodeURIComponent(s.tabSize)].join('|');"
+        "encodeURIComponent(s.textTransform),encodeURIComponent(s.tabSize),"
+        "!n.closest('[spellcheck=false i],[autocorrect=off i],[autocomplete=off i]')&&"
+        "(!n.inputMode||n.inputMode==='text'||n.inputMode==='search')?1:0].join('|');"
         "})()",x,width,y,height,serial);
     webkit_web_view_evaluate_javascript(b->webview,script,-1,"bb10-fcc",NULL,NULL,
         receive_fcc_snapshot,GUINT_TO_POINTER(serial));
@@ -1304,6 +1431,43 @@ BB10_RESEARCH_API int bb10_research_browser_probe_has_reloadable_uri(void* handl
     BrowserProbe* b=handle;if(!b)return 0;const char* uri=webkit_web_view_get_uri(b->webview);
     return uri && *uri && g_strcmp0(uri,"about:blank")!=0;
 }
+/* Physical trackpad motion is mouse input, not a touchscreen gesture.
+ * Keep coordinates in the same view space as the incoming QNX contacts. */
+BB10_RESEARCH_API int bb10_research_browser_probe_pointer(void* handle, int action, double x, double y,
+                                          double dx, double dy, int pressed)
+{
+    BrowserProbe* b=handle;
+    if(!b || !b->view)return 0;
+    guint32 now=(guint32)(g_get_monotonic_time()/1000);
+    WPEModifiers mods=pressed?WPE_MODIFIER_POINTER_BUTTON1:0;
+    WPEEvent* event=NULL;
+    switch(action){
+    case BB10PointerEnter:
+    case BB10PointerMove:
+    case BB10PointerLeave:
+        event=wpe_event_pointer_move_new(action==BB10PointerEnter?WPE_EVENT_POINTER_ENTER:
+            action==BB10PointerLeave?WPE_EVENT_POINTER_LEAVE:WPE_EVENT_POINTER_MOVE,
+            b->view,WPE_INPUT_SOURCE_MOUSE,now,mods,x,y,dx,dy);
+        break;
+    case BB10PointerDown:
+    case BB10PointerUp:
+        event=wpe_event_pointer_button_new(action==BB10PointerDown?WPE_EVENT_POINTER_DOWN:WPE_EVENT_POINTER_UP,
+            b->view,WPE_INPUT_SOURCE_MOUSE,now,mods,WPE_BUTTON_PRIMARY,x,y,action==BB10PointerDown?1:0);
+        break;
+    case BB10PointerWheel:
+    case BB10PointerWheelEnd:
+        /* WebEventFactoryWPE scales precise touchpad deltas by 2.5. */
+        event=wpe_event_scroll_new(b->view,WPE_INPUT_SOURCE_TOUCHPAD,now,mods,
+            -dx/2.5,-dy/2.5,TRUE,action==BB10PointerWheelEnd,x,y);
+        break;
+    default:return 0;
+    }
+    if(!event)return 0;
+    wpe_view_event(b->view,event);
+    wpe_event_unref(event);
+    return 1;
+}
+
 /* phase: 0 down, 1 move, 2 up, 3 cancel. The embedding host owns the
  * sequence ID and must keep it stable for the life of each contact. */
 BB10_RESEARCH_API int bb10_research_browser_probe_timed_touch(void* handle,unsigned phase,unsigned sequence,double x,double y,guint32 now)
@@ -1460,6 +1624,13 @@ BB10_RESEARCH_API int bb10_research_browser_probe_poll_fds(void* handle,int* out
     g_main_context_release(context);
     return count;
 }
+BB10_RESEARCH_API void bb10_research_browser_probe_screen_pad(void* handle,
+    void (*handler)(void*,unsigned,int,int,long long))
+{
+    BrowserProbe* b=handle;
+    if(b)b->screen_pad_handler=handler;
+}
+
 BB10_RESEARCH_API void bb10_research_browser_probe_screen_touch(void* handle,
     void (*handler)(void*,unsigned,unsigned,int,int,long long),void* data)
 {
@@ -1489,6 +1660,12 @@ BB10_RESEARCH_API int bb10_research_browser_probe_iterate(void* handle)
         for(unsigned count=0; count<8; ++count){
             result=bb10_wpe_view_poll_screen_input(b->view,&flags,&cap,&symbol,&modifiers,&focused,
                                                   b->screen_route && b->screen_touch_handler?&touch:NULL);
+            if(result==3){
+                if(b->screen_pad_handler && b->screen_route)
+                    b->screen_pad_handler(b->screen_touch_data,touch.id,touch.x,touch.y,touch.timestamp);
+                delivered_touch=TRUE;
+                continue;
+            }
             if(result!=2)break;
             b->screen_touch_handler(b->screen_touch_data,touch.phase,touch.id,touch.x,touch.y,touch.timestamp);
             delivered_touch=TRUE;

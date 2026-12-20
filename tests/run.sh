@@ -26,4 +26,6 @@ done
 "$tmp/browser-store" "$tmp"/{store,foreign,future,trigger,weak}.db
 "$tmp/browser-library" "$tmp/library.db"
 "$tmp/browser-library-panel-model" "$tmp/panel.db"
-echo '11 host test programs passed'
+"$cc" "${flags[@]}" trackpad-host-test.c -o "$tmp/trackpad"
+"$tmp/trackpad"
+echo '12 host test programs passed'

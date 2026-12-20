@@ -11,7 +11,8 @@
 
 namespace ShellIcons {
 enum Icon { NoIcon, Tabs, More, Bookmarks, History, Private, NewTab, Home,
-            AddBookmark, Forward, Reload, Desktop, Zoom, Settings, Downloads, SelectItems };
+            AddBookmark, Forward, Reload, Desktop, Zoom, Settings, Downloads, SelectItems,
+            EditSelect, EditCopy, EditCut, EditPaste, EditAll };
 
 inline bb::cascades::Image image(Icon icon)
 {
@@ -26,6 +27,29 @@ inline bb::cascades::Image image(Icon icon)
     p.setPen(line);
     QPainterPath shape;
     switch(icon){
+    case EditSelect:
+        p.drawLine(22,10,22,50);p.drawLine(15,10,29,10);
+        p.drawLine(15,50,29,50);
+        p.setBrush(ink);p.drawRect(QRectF(29,18,19,24));
+        p.drawLine(50,17,50,48);p.drawEllipse(QPointF(50,53),4,4);break;
+    case EditCopy:
+        p.drawRoundedRect(QRectF(22,18,31,38),2,2);
+        shape.moveTo(14,44);shape.lineTo(10,44);shape.lineTo(10,7);
+        shape.lineTo(41,7);shape.lineTo(41,11);p.drawPath(shape);
+        p.drawLine(30,29,45,29);p.drawLine(30,38,43,38);break;
+    case EditCut:
+        p.drawEllipse(QPointF(16,47),8,8);p.drawEllipse(QPointF(48,47),8,8);
+        p.drawLine(22,41,51,9);p.drawLine(42,41,13,9);break;
+    case EditPaste:
+        shape.moveTo(20,13);shape.lineTo(11,13);shape.lineTo(11,56);
+        shape.lineTo(53,56);shape.lineTo(53,13);shape.lineTo(44,13);p.drawPath(shape);
+        p.drawRoundedRect(QRectF(22,7,20,12),3,3);
+        p.drawLine(21,30,43,30);p.drawLine(21,40,37,40);break;
+    case EditAll:
+        p.setPen(QPen(ink,3,Qt::DashLine));
+        p.drawRect(QRectF(7,10,50,44));p.setPen(line);
+        for(int y=22;y<49;y+=10)p.drawLine(17,y,47,y);
+        break;
     case Tabs:
     case NewTab:
     case SelectItems: {

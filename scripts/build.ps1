@@ -84,7 +84,7 @@ try {
     # The Cascades library list needs RTTI even when the host itself loads successfully.
     $flags = @('-V4.8.3,gcc_ntoarmv7le_cpp-ne','-lang-c++','-O2','-Wc,-std=gnu++11','-fPIC','-shared','-frtti',
         '-fno-exceptions',"-L$arm/usr/lib/qt4/lib","-L$arm/lib/gcc/4.6.3",'-Wl,-z,defs','-Wl,--allow-shlib-undefined')
-    $libs = @("$deps/libsqlite3-qnx.a","$deps/libbb10-aeabi.a",'-lbbcascades','-lbbsystem','-lbb','-lQtCore',
+    $libs = @("$deps/libsqlite3-qnx.a","$deps/libbb10-aeabi.a",'-lbbcascades','-lbbdevice','-lbbsystem','-lbb','-lQtCore',
         '-lQtGui','-lbps','-lscreen','-lclipboard','-lm','-o',$hostFile)
     Invoke-BrowserTool 'qcc.exe' ($flags + $includes + $cpp + $objects + $libs)
     $symbols = & "$bin/ntoarm-nm.exe" -C --defined-only $hostFile

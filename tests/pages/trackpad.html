@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trackpad and focus</title>
+<style>
+body { margin: 0; color: #111; background: white; font: 18px sans-serif; text-align: center; }
+header { position: sticky; top: 0; padding: 12px; background: white; border-bottom: 1px solid #ccc; }
+button { display:block; margin: 12vh auto; padding:18px; font:inherit; background:white; border:2px solid black; }
+button:hover { background: #a4f8ab; }
+section { height:800vh; background:linear-gradient(#bbd 1px, transparent 1px),
+  linear-gradient(90deg, #bbd 1px, transparent 1px); background-size: 44px 44px; }
+input, textarea { font:inherit; width:80vw; display:block; margin:1em auto; }
+.wide {width:185vw; display:flex; justify-content:space-between; background:#dcf1fa;}
+</style>
+<header><output id="viewport"></output> CSS px / White background · <output id="counts">Move the pointer</output><br><output id="travel">Last scroll (CSS px): X 0 / Y 0</output></header>
+<button>First target</button>
+<div class="wide"><span>Left edge</span><span>Right edge</span></div>
+<input aria-label="Single line" spellcheck="true" autocomplete="on" value="one two three">
+<div style="width:1280px;display:flex;justify-content:space-between;background:#fdeeca"><span>0</span><span>1280</span></div>
+<textarea rows="3" aria-label="Paragraphs">first line
+second line
+third line</textarea>
+<p>Hover turns a button green. One press should give one click.</p>
+<p>Hold the pointer over this ordinary sentence to select a word. Adjust the selection by dragging the handles on the screen.</p>
+<a href="#last">Hover here for the hand cursor</a>
+<section>Continue past the bottom edge to scroll.</section>
+<button id="last">Last target</button>
+<script>
+function measure() {
+  const width = window.visualViewport ? Math.round(window.visualViewport.width) : window.innerWidth;
+  document.getElementById("viewport").textContent = "Layout " + window.innerWidth + " / visible " + width;
+}
+window.addEventListener("resize", measure);
+if (window.visualViewport) window.visualViewport.addEventListener("resize", measure);
+measure();
+// Read actual page displacement, including scrolling with coalesced wheel events.
+let startX = window.scrollX, startY = window.scrollY, settle;
+window.addEventListener("scroll", () => {
+  clearTimeout(settle);
+  settle = setTimeout(() => {
+    const x = window.scrollX, y = window.scrollY;
+    document.getElementById("travel").textContent = "Last scroll (CSS px): X " +
+      Math.round(x - startX) + " / Y " + Math.round(y - startY);
+    startX = x;
+    startY = y;
+  }, 300);
+}, {passive:true});
+const counts = {mousemove:0, mousedown:0, mouseup:0, click:0, wheel:0};
+for (const type of Object.keys(counts)) {
+  document.addEventListener(type, () => {
+    counts[type]++;
+    document.getElementById("counts").textContent = Object.entries(counts)
+      .map(([name, n]) => name + " " + n).join(" / ");
+  }, {passive:true});
+}
+</script>
+</html>

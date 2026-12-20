@@ -91,6 +91,7 @@ src/bb10-clipboard.h
 src/bb10-connection-qnx.inc
 src/bb10-download.h
 src/bb10-download.inc
+src/bb10-ime-chord.h
 src/bb10-ime-dispatch.c
 src/bb10-ime-dispatch.h
 src/bb10-ime-editor-snapshot.c
@@ -113,6 +114,7 @@ src/bb10-ipc-transport.c
 src/bb10-ipc-transport.h
 src/bb10-ipc-wire.c
 src/bb10-ipc-wire.h
+src/bb10-layout-zoom.h
 src/bb10-screen-presenter.c
 src/bb10-screen-presenter.h
 src/bb10-script-dialog.c
@@ -124,6 +126,7 @@ src/bb10-tab-list.h
 src/bb10-tls-backend.c
 src/bb10-tls-backend.h
 src/bb10-tls-trust-path.h
+src/bb10-trackpad.h
 src/bb10-wpe-browser-probe.c
 src/bb10-wpe-clipboard.c
 src/bb10-wpe-clipboard.h
@@ -169,6 +172,7 @@ tests/ime-key-ledger-host-test.c
 tests/ime-offsets-host-test.c
 tests/ime-session-host-test.c
 tests/pages/touch-scroll.html
+tests/pages/trackpad.html
 tests/pages/word-caret-tap.html
 tests/run.sh
 tests/script-dialog-host-test.c
@@ -177,6 +181,8 @@ tests/test-browser-library-panel-model.c
 tests/test-browser-library.c
 tests/test-browser-shell-action-policy.c
 tests/test-browser-store.c
+tests/trackpad-editor-test.js
+tests/trackpad-host-test.c
 tests/wasm-arm32/browser.html
 tests/wasm-arm32/build.sh
 tests/wasm-arm32/sample.c

@@ -66,6 +66,7 @@ public slots:
     void showBookmarks();
     void showHistory();
     void hide();
+    void back();
     void startSelection();
     void removeHomeRecords(const QVariantList& records);
     /* Called after a main-frame load committed and finished successfully. */
@@ -74,6 +75,7 @@ public slots:
 signals:
     void readyChanged(bool ready);
     void visibleChanged(bool visible);
+    void returnToDrawer(bool history);
     void recentChanged(QVariantList records);
     void saveThumbnail(QUrl url,QByteArray thumbnail);
     /* The user chose a row; the URL comes from the store, validate it again. */
@@ -86,6 +88,7 @@ signals:
     void requestLoad(quint64 ticket,int kind);
     void requestRestore(QVariantList records);
 private slots:
+    void leavePanel();
     void workerOpened(bool ok);
     void historyRemoved(QVariantList records);
     void undoFinished(bb::system::SystemUiResult::Type result);
