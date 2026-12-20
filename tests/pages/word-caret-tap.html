@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>词内点按光标对照</title>
+<style>
+  body { margin: 16px; font: 18px sans-serif; }
+  label, input, textarea { display: block; margin: 8px 0; }
+  input, textarea { width: 100%; box-sizing: border-box; font: 24px monospace; }
+  pre { white-space: pre-wrap; }
+</style>
+<p>分别点 bravo 和 seven 内部。比较触点命中的字符偏移、松手时的选区和稍后的选区。换框或刷新后可重测首次点按。</p>
+<label>单行<input value="one bravo seven" spellcheck="false"></label>
+<label>多行<textarea rows="2" spellcheck="false">one bravo seven</textarea></label>
+<pre id="result" aria-live="polite"></pre>
+<script>
+const result = document.querySelector('#result');
+let tap;
+function begin(field, x, y, touch) {
+    const hit = document.caretPositionFromPoint?.(x, y);
+    tap = { field, touch, expected: hit?.offsetNode === field ? hit.offset : null, samples: [] };
+    sample('按下');
+}
+function sample(label) {
+    if (!tap) return;
+    const e = tap.field;
+    tap.samples.push(label + ' ' + e.selectionStart + '–' + e.selectionEnd);
+    result.textContent = '命中 ' + (tap.expected ?? '未知') + '\n' + tap.samples.join('\n');
+}
+for (const field of document.querySelectorAll('input, textarea')) {
+    field.addEventListener('touchstart', event => {
+        const p = event.changedTouches[0];
+        begin(field, p.clientX, p.clientY, true);
+    }, { passive: true });
+    field.addEventListener('mousedown', event => {
+        if (!tap || tap.field !== field || !tap.touch) begin(field, event.clientX, event.clientY, false);
+    });
+    field.addEventListener('mouseup', () => sample('mouseup'));
+    field.addEventListener('click', () => {
+        const current = tap;
+        if (!current || current.field !== field) return;
+        current.touch = false;
+        sample('click');
+        setTimeout(() => { if (current === tap) sample('300 ms'); }, 300);
+    });
+}
+document.addEventListener('selectionchange', () => {
+    if (tap && document.activeElement === tap.field) sample('选区变化');
+});
+</script>
+</html>

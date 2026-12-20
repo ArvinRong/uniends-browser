@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<qnx xmlns="http://www.qnx.com/schemas/application/1.0">
+  <id>com.rongl.bb10.modernfccwpe</id>
+  <name>Uniends Browser</name>
+  <versionNumber>0.14.22</versionNumber>
+  <buildId>206</buildId>
+  <description>Experimental WebKit preview; trust and input integration are incomplete.</description>
+  <author>Rongl</author>
+  <env var="LD_LIBRARY_PATH" value="app/native/lib:/usr/lib/qt4/lib:/usr/lib:/lib" />
+  <env var="JSC_useBaselineJIT" value="true" />
+  <env var="BB10_RESEARCH_FCC_LAYER" value="1" />
+  <env var="BB10_RESEARCH_LOCAL_SCROLL_COMPLETION" value="1" />
+
+  <asset path="bootstrap" entry="true" type="Qnx/Elf">bootstrap</asset>
+  <asset path="modern-cascades-host.so">lib/modern-cascades-host.so</asset>
+  <asset path="libWPEWebKit-2.0.so.1">lib/libWPEWebKit-2.0.so.1</asset>
+  <asset path="libWPEInjectedBundle.so">lib/libWPEInjectedBundle.so</asset>
+  <asset path="libp11-kit.so.0">lib/libp11-kit.so.0</asset>
+  <asset path="p11-kit-trust-qnx.so">lib/p11-kit-trust-qnx.so</asset>
+  <asset path="WPEWebProcess" type="Qnx/Elf">bin/WPEWebProcess</asset>
+  <asset path="WPENetworkProcess" type="Qnx/Elf">bin/WPENetworkProcess</asset>
+  <asset path="test-ca.pem">assets/test-ca.pem</asset>
+  <asset path="bb10browser_zh_CN.qm">assets/translations/bb10browser_zh_CN.qm</asset>
+  <icon><image>uniends-browser.png</image></icon>
+  <asset path="uniends-browser.png">uniends-browser.png</asset>
+  <permission>run_native</permission>
+  <permission>access_internet</permission>
+  <permission>access_shared</permission>
+  <initialWindow>
+    <autoOrients>false</autoOrients>
+    <systemChrome>none</systemChrome>
+  </initialWindow>
+</qnx>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>触摸派发对照</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; font: 18px sans-serif }
+#status { position: fixed; inset: 0 0 auto; z-index: 1; margin: 0; padding: .4em; background: white; pointer-events: none }
+main { display: flex }
+section { width: 33.333%; min-height: 500vh; padding: 4em .3em .3em; border-right: 1px solid #999;
+  background: repeating-linear-gradient(0deg,#e5eff4,#e5eff4 15px,#fff 15px,#fff 32px) }
+#css { position: relative; touch-action: none }
+#css-content { position: absolute; inset: 0; padding: 4em .3em .3em }
+section:hover, section:active { outline: 4px solid #a22; outline-offset: -4px }
+</style>
+<p id="status">在任一列上下拖动，松手后显示结果。</p>
+<main>
+<section id="allow">普通滚动。长按可选择这段文本。</section>
+<section id="block">使用 preventDefault 的列。</section>
+<section id="css"><div id="css-content">使用 touch-action: none 的列。</div></section>
+</main>
+<script>
+const fixtureParameters = new URLSearchParams(location.search);
+if (!fixtureParameters.has('corner')) {
+    document.title = 'BB10 touch-action fixture';
+    if (fixtureParameters.get('pinch') === 'auto')
+        document.getElementById('css').style.touchAction = 'auto';
+}
+if (fixtureParameters.has('corner')) {
+    const alternate = new URLSearchParams(location.search).has('second');
+    const section = document.getElementById('allow');
+    section.style.background = alternate ? '#fbdfaa' : '#d2efff';
+    const link = document.createElement('a');
+    link.href = alternate ? '?corner' : '?corner&second';
+    link.textContent = alternate ? ' B → A' : ' A → B';
+    section.appendChild(link);
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '×';
+    close.setAttribute('aria-label','关闭提示');
+    close.style.cssText = 'position:fixed;right:6px;bottom:6px;width:32px;height:32px;z-index:2';
+    const status = document.getElementById('status');
+    function report(event) {
+        const point = event.changedTouches ? event.changedTouches[0] : event;
+        const bounds = close.getBoundingClientRect();
+        status.textContent = event.type+' '+event.target.tagName+' ('+
+            Math.round(point.clientX)+', '+Math.round(point.clientY)+') × ['+
+            [bounds.left,bounds.top,bounds.right,bounds.bottom].map(Math.round).join(', ')+']';
+    }
+    for (const name of ['touchend','click'])
+        document.addEventListener(name, report, {capture:true,passive:true});
+    close.addEventListener('click', () => close.remove());
+    document.body.appendChild(close);
+}
+</script>
+<script>
+(function () {
+    var state = null, latest = 0;
+    var status = document.getElementById('status');
+    document.addEventListener('touchstart', function (e) {
+        var section = e.target.closest('section');
+        if (e.touches.length !== 1 || !section) return;
+        state = { id: ++latest, mode: section.id, target: section, y: window.scrollY,
+            moves: 0, prevented: 0, maxTravel: 0, mouseMoves: 0, clicks: 0, styledMoves: 0 };
+    }, { passive: true });
+    function updateTravel() {
+        if (state) state.maxTravel = Math.max(state.maxTravel, Math.abs(window.scrollY - state.y));
+    }
+    window.addEventListener('scroll', updateTravel, { passive: true });
+    document.getElementById('block').addEventListener('touchmove', function (e) {
+        e.preventDefault();
+        if (state && e.defaultPrevented) ++state.prevented;
+    }, { passive: false });
+    document.addEventListener('touchmove', function () {
+        if (!state) return;
+        ++state.moves;
+        if (state.target.matches(':hover, :active')) ++state.styledMoves;
+    }, { passive: true });
+    document.addEventListener('mousemove', function () { if (state) ++state.mouseMoves; });
+    document.addEventListener('click', function () { if (state) ++state.clicks; });
+    function finish(e) {
+        if (!state || e.touches.length) return;
+        var completed = state;
+        setTimeout(function () {
+            if (state !== completed || completed.id !== latest) return;
+            updateTravel();
+            var isTap = !completed.moves;
+            var expected = isTap ? completed.clicks === 1 && completed.maxTravel <= 1 :
+                completed.mode === 'allow' ? completed.maxTravel > 1 : completed.maxTravel <= 1;
+            if (!isTap && completed.mode === 'block') expected = expected && completed.prevented > 0;
+            status.textContent = completed.mode + (isTap ? ' 点按 ' : ' 拖动 ') + (expected ? 'PASS' : 'FAIL') +
+                '  位移 ' + Math.round(completed.maxTravel) + ' px，move ' + completed.moves + '，已阻止 ' + completed.prevented +
+                '，按压样式 ' + completed.styledMoves + '，鼠标 ' + completed.mouseMoves + '，点击 ' + completed.clicks;
+            state = null;
+        }, 350);
+    }
+    document.addEventListener('touchend', finish, { passive: true });
+    document.addEventListener('touchcancel', finish, { passive: true });
+})();
+</script>
+</html>
