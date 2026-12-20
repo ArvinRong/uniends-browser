@@ -18,6 +18,10 @@ def check(directory):
             header = stream.read(20)
         if header[:6] != b'\x7fELF\x01\x01' or header[18:20] != b'\x28\x00':
             raise ValueError(f'{file} is not an ARM32 little-endian ELF')
+        if name in ('WPEWebProcess', 'WPENetworkProcess'):
+            segments = subprocess.check_output(['readelf', '-lW', file], text=True)
+            if header[16:18] != b'\x02\x00' or '[Requesting program interpreter: /usr/lib/ldqnx.so.2]' not in segments:
+                raise ValueError(f'{file} needs a BB10 executable and QNX loader')
         dynamic = subprocess.check_output(['readelf', '-dW', file], text=True)
         deps = set(re.findall(r'\(NEEDED\).*?\[(.*?)\]', dynamic))
         required = {ENGINE} if name in CHILDREN else {'libp11-kit.so.0', 'libscreen.so.1'}

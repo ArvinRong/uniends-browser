@@ -1,6 +1,16 @@
 set(_BB10_LINKER $ENV{QNX_TARGET}/bin/arm-blackberry-qnx8eabi-gcc)
 set(_BB10_LINK_FLAGS "-march=armv7-a -mfloat-abi=softfp -mfpu=neon-vfpv3 -mthumb -pthread")
-set(CMAKE_C_LINK_EXECUTABLE "${_BB10_LINKER} ${_BB10_LINK_FLAGS} <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")
-set(CMAKE_CXX_LINK_EXECUTABLE "${_BB10_LINKER} ${_BB10_LINK_FLAGS} <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")
+# The WPE static archives contain backward references. Use LLD for the
+# engine without replacing the GCC installation's default linker.
+set(_BB10_EXE_FLAGS "")
+if(BB10_WPE_SPECS)
+    if(NOT EXISTS "/usr/bin/ld.lld-17")
+        message(FATAL_ERROR "Install lld-17 to link the BB10 WPE binaries")
+    endif()
+    string(APPEND _BB10_LINK_FLAGS " -specs=${BB10_WPE_SPECS} -Wl,--no-rosegment,--strip-debug")
+    set(_BB10_EXE_FLAGS "-no-pie -Wl,--dynamic-linker=/usr/lib/ldqnx.so.2")
+endif()
+set(CMAKE_C_LINK_EXECUTABLE "${_BB10_LINKER} ${_BB10_LINK_FLAGS} ${_BB10_EXE_FLAGS} <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")
+set(CMAKE_CXX_LINK_EXECUTABLE "${_BB10_LINKER} ${_BB10_LINK_FLAGS} ${_BB10_EXE_FLAGS} <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")
 set(CMAKE_C_CREATE_SHARED_LIBRARY "${_BB10_LINKER} ${_BB10_LINK_FLAGS} -shared <CMAKE_SHARED_LIBRARY_CREATE_C_FLAGS> <LINK_FLAGS> <SONAME_FLAG><TARGET_SONAME> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")
 set(CMAKE_CXX_CREATE_SHARED_LIBRARY "${_BB10_LINKER} ${_BB10_LINK_FLAGS} -shared <CMAKE_SHARED_LIBRARY_CREATE_CXX_FLAGS> <LINK_FLAGS> <SONAME_FLAG><TARGET_SONAME> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")

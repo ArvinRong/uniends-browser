@@ -9,7 +9,7 @@ Use the Windows BlackBerry 10 Native SDK target 10.3.1.995 with host 10.3.1.12, 
 On Ubuntu, start with the following build packages. Package installation is a separate administrator operation.
 
 ```bash
-sudo apt-get install build-essential clang-18 lld-18 cmake ninja-build meson pkg-config \
+sudo apt-get install build-essential clang-18 lld-17 lld-18 cmake ninja-build meson pkg-config \
   git curl binutils patch dpkg-dev xz-utils zstd bzip2 unzip autoconf automake libtool \
   gettext gawk texinfo flex bison gperf libgmp-dev libmpfr-dev libmpc-dev \
   python3 python3-setuptools python3-jinja2 python3-yaml perl ruby tcl-dev \
@@ -50,6 +50,8 @@ The parent of `qnx800` must be empty on first use. The script builds its own Aut
 After installation, [adjust-headers.py](../deps/adjust-headers.py) checks and adjusts six headers in the private toolchain copy for Clang and libc++. A separate step preserves C++ printf names when GLib includes libintl. The script checks input and result hashes, leaving the Windows SDK untouched. A rejected input usually indicates an SDK revision or builder patch mismatch. Keep the pinned inputs together and start a new compiler prefix if they change.
 
 The target uses ARMv7 little endian, Thumb, softfp and emulated TLS. [qnx-env.sh](../scripts/qnx-env.sh) sets the search paths. [qnx-compiler.py](../deps/recipes/qnx-compiler.py) invokes Linux Clang 18 for compilation and the QNX GNU driver for final linking. The libc++ overlay in the next step changes the C header namespace behavior only for those builds. It never patches the installed SDK.
+
+The WebKit link uses a [GCC specs file](../cmake/qnx-wpe.specs) to select Ubuntu LLD 17. The driver supplies the QNX ABI and start files. LLD resolves backward references among the static archives. The child executables use the BB10 loader at `/usr/lib/ldqnx.so.2`. Keep GNU ld in the toolchain for dependency builds.
 
 ## 2. Pinned source cache
 
