@@ -18,7 +18,10 @@
 
 ## 开始使用
 
-已有经过校验的 BAR 时，请参阅[安装教程](docs/INSTALL.zh-CN.md)。自行编译时，先[准备工具链和依赖库](docs/DEPENDENCIES.md)，再[编译 WebKit 并打包](docs/BUILD.md)。仓库提供源码和构建脚本，BB10 SDK 需要另行准备。
+项目提供源码、构建脚本和**用于开发模式安装的未签名 BAR**。不提供签名版、签名密钥或代签服务。
+
+- **安装开发版**：核对对应 BAR 的 SHA-256，按[安装教程](docs/INSTALL.zh-CN.md)操作。设备需要允许安装未签名开发包。
+- **自行构建**：另行准备 BB10 SDK，先[准备工具链和依赖库](docs/DEPENDENCIES.md)，再[编译 WebKit 并打包](docs/BUILD.md)。
 
 | 操作 | 使用方法 |
 | --- | --- |

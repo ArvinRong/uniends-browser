@@ -2,7 +2,9 @@
 
 [简体中文](INSTALL.zh-CN.md) · [Project home](../README.md)
 
-Use a Q10 or Classic running BB10 10.3.3 that accepts the build's signing and deployment setup. This development BAR has no public release signature. Enabling development mode alone may not be enough. A failed signature check requires a compatible signed package or authorized development setup.
+This guide covers **unsigned BARs** for the BlackBerry Q10 and Classic running BB10 10.3.3. The project does not offer signed builds or a signing service. Development Mode must be enabled, and the device must permit this type of package. If the device rejects the signature, check its deployment requirements. Repeating the installation will not sign the file.
+
+The SHA-256 value identifies the expected file. It is not a publisher signature. If you downloaded the BAR, use its accompanying checksum and set `-Bar` to the downloaded file path. For a local build, use the hash printed by the build script.
 
 1. Save open pages. The ID `com.rongl.bb10.modernfccwpe` is shared with earlier WPE FCC Lab builds. Updating may replace that application and restart it. Do not uninstall to fix an upgrade error if you need its local data.
 2. Open **Settings → Security and Privacy → Development Mode** on the phone, enable it and note the device IP. Connect by USB or a trusted local Wi-Fi network. Unlock the phone.

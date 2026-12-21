@@ -12,8 +12,8 @@ Changes since the 0.14.22.206 source baseline.
 
 ### Identifying packages
 
-The source rebuild at `12d0182` and earlier test packages share a version number and app identity. The rebuilt development BAR has SHA-256 `712b1ad415d9ee8c03aae44b865fc185ddf76f096f0d12b45762d3f6e24c0b90`. This identifies one local build only. Independent builds can produce other hashes.
+The source rebuild at `12d0182` and earlier test packages share a version number and app identity. The rebuilt unsigned BAR for Development Mode has SHA-256 `712b1ad415d9ee8c03aae44b865fc185ddf76f096f0d12b45762d3f6e24c0b90`. This identifies one local build only. Independent builds can produce other hashes.
 
 ### Known limits
 
-Video, Web Audio, media streams and WebGL are disabled. Compatibility with complex sign-in flows and memory-intensive sites varies. A developer installation does not establish public signing or stock-device compatibility.
+Video, Web Audio, media streams and WebGL are disabled. Compatibility with complex sign-in flows and memory-intensive sites varies. Device policies may prevent installation of unsigned builds even with Development Mode enabled.

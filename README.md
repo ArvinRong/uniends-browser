@@ -18,7 +18,10 @@ Uniends Browser runs as a separate Cascades application. It keeps the address ba
 
 ## Getting started
 
-Use a compatible development device. Follow the [BAR installation guide](docs/INSTALL.md) if you have a verified package. To build your own, start with the [toolchain and dependency guide](docs/DEPENDENCIES.md), then [compile WebKit and package the browser](docs/BUILD.md). The repository contains source and build recipes. Supply the BB10 SDK separately.
+The project provides source code, build scripts and **unsigned BAR builds for Development Mode**. It does not provide signed packages, signing keys or a signing service.
+
+- **Install a build** — Check the BAR against the matching SHA-256 value and follow the [installation guide](docs/INSTALL.md). Your device must accept unsigned development packages.
+- **Build from source** — Supply the BB10 SDK, [prepare the toolchain and dependencies](docs/DEPENDENCIES.md), then [compile WebKit and package the browser](docs/BUILD.md).
 
 | Action | On the phone |
 | --- | --- |
