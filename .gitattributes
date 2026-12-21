@@ -3,3 +3,4 @@
 *.png binary
 *.ts text eol=lf
 *.ps1 text eol=lf
+licenses/*.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof

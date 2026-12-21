@@ -19,6 +19,8 @@ python3 tests/check-public-tree.py
 python3 tests/check-public-tree.py --bar out/Uniends-Browser-0.14.22.216.bar
 ```
 
+Run `python3 tests/check-project.py` to check document links, version numbers, Python syntax, embedded screenshot metadata and the hashes in the license index. Also review screenshots visually for personal information before committing them.
+
 The first command checks FILES.txt, current non-ignored files and reachable Git history. The second also examines uncompressed package entries. Review reported categories locally without publishing log excerpts containing sensitive data. Patterns do not cover arbitrary secrets or nested archives. Review authors, package identity, assets and license material separately. The legacy reference runtime can contain original developer paths. Use a fresh source build for the package check.
 
 ## Cross compiler and target headers

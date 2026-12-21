@@ -1,0 +1,56 @@
+name: Browser checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check public files and Git history
+        run: python3 tests/check-public-tree.py
+      - name: Check documentation, packaging metadata and scripts
+        run: |
+          python3 tests/check-project.py
+          for script in scripts/*.sh deps/recipes/*.sh tests/*.sh tests/wasm-arm32/*.sh; do
+            bash -n "$script"
+          done
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem scripts -Filter '*.ps1') {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { throw ($errors -join [Environment]::NewLine) }
+          }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: node tests/trackpad-editor-test.js
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libglib2.0-dev libsqlite3-dev clang-18 lld-18
+      - name: Run C host tests under ASan and UBSan
+        env:
+          UBSAN_OPTIONS: halt_on_error=1
+        run: bash tests/run.sh
+      - name: Build and validate the ARM32 browser test fixtures
+        run: |
+          bash tests/wasm-arm32/build.sh
+          node -e "for (const name of ['sample', 'tail-relay']) new WebAssembly.Module(require('node:fs').readFileSync('tests/wasm-arm32/' + name + '.wasm'))"

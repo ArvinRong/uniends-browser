@@ -1,6 +1,10 @@
 # Third-party inventory and release review
 
-This file records the source and link inputs of the BB10 port. It does not grant a license to the project, the SDK, artwork or third-party material. No outbound license has been selected for new project code. Preserve the notices attached to upstream files and changes. Before publishing source, verify ownership and permission for the port, patches, translations and icon. Review binary distribution separately.
+Original code and documentation owned by Rongl are available under the [MIT License](LICENSE). The grant covers only those contributions. Third-party source, patch context, derived files, SDK material, logos and third-party images retain their applicable terms. The browser name and artwork are outside the code license. Preserve existing notices. The WebKit patch must be read together with the license headers of the upstream files it changes.
+
+The [three Classic screenshots](README.md#on-the-blackberry-classic) were supplied by the device owner. They show the browser displaying [Example Domain](https://example.com/). The displayed page content and third-party marks are outside the MIT code grant.
+
+The [source index](licenses/SOURCES.sha256) records the exact upstream paths and SHA-256 values of selected license texts. The [relinking guide](docs/RELINKING.md) maps the build inputs and describes how to replace a static dependency. These materials support source review. Binary distribution still requires review of the actual package and the method for providing corresponding source.
 
 ## Evidence
 
