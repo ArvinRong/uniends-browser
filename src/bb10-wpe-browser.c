@@ -1,4 +1,5 @@
 #include "bb10-wpe-view.h"
+#include "bb10-ime-chord.h"
 #include "bb10-trackpad.h"
 #include "bb10-layout-zoom.h"
 #include <wpe/WebKitWebView.h>
@@ -1503,6 +1504,9 @@ BB10_RESEARCH_API unsigned bb10_research_browser_probe_drag_threshold(void* hand
 int bb10_wpe_replay_qnx_key(WPEView* view,int down,unsigned cap,unsigned symbol,unsigned modifiers)
 {
     if(!view)return 0;
+    /* The system owns Sym even if it returns the key unhandled. Never
+     * synthesize an accented O or a private-use character into the DOM. */
+    if(bb10_ime_is_sym(cap,symbol))return 1;
     unsigned val=0,code=0;
     /* A modifier keycap carries its own 0xf0xx value in the symbol field, and
      * U+F0xx passes g_unichar_validate(): the generic Unicode fallback below
@@ -1701,6 +1705,8 @@ BB10_RESEARCH_API int bb10_research_browser_probe_iterate(void* handle)
                 gboolean ctrl=!!(modifiers&(KEYMOD_CTRL|KEYMOD_CTRL_LOCK));
                 gboolean alt=alt_key || !!(modifiers&(KEYMOD_ALT|KEYMOD_ALT_LOCK)) || b->screen_alt_key_down;
                 qnx_modifiers=(shift?KEYMOD_SHIFT:0u)|(ctrl?KEYMOD_CTRL:0u)|(alt?KEYMOD_ALT:0u);
+                if(!ctrl && (modifiers&KEYMOD_NUM_LOCK) && bb10_ime_translated_alt(cap,symbol))
+                    qnx_modifiers=(qnx_modifiers&~KEYMOD_ALT)|KEYMOD_NUM_LOCK;
                 unsigned wpe_modifiers=(ctrl?1u:0u)|(shift?2u:0u)|(alt?4u:0u);
                 /* Alt+Return is the BB10 language-switch chord. A native field
                  * does not build a special event for it: it hands the physical

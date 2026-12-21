@@ -1,5 +1,13 @@
 # Regression tests
 
+## Physical keyboard and punctuation
+
+Use a plain web text field with synthetic text. Compare it with a native text field on the same phone.
+
+- Press Sym once. Expect the system picker without a stray Ó. Pick one symbol and check it appears once. Reopen the picker and dismiss it without choosing. Confirm the field remains unchanged.
+- Compare parentheses and underscore with a native plain text field in both Chinese and English. Match the active keyboard's punctuation settings. Verify digits, URL and password entry independently.
+- Test held Alt and locked Alt separately. For the locked case, hold Alt until the indicator appears and release it before pressing T three times, then Y, U and W on the Classic QWERTY layout. Compare all characters with the native field. Unlock Alt and check that T types a normal letter again. Repeat after switching focus.
+
 ## Linux host
 
 Use a C compiler with ASan and UBSan, pkg-config, GLib development headers and SQLite development files. If only the SQLite runtime is available, set `SQLITE_INCLUDE` to the directory containing the matching header. Run from the repository root.

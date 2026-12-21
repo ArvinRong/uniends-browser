@@ -3594,7 +3594,8 @@ public slots:
         if(down)m_downKeys.insert(cap);else m_downKeys.remove(cap);
 
         const bool switchReturn=chord==BB10ChordReturn;
-        const bool alt=altKey ? down : (switchReturn || event->isAltPressed());
+        const bool translatedAlt=!event->isCtrlPressed() && bb10_ime_translated_alt(cap,symbol);
+        const bool alt=altKey ? down : (switchReturn || m_imeChord.altCap || event->isAltPressed() || translatedAlt);
         if(altKey || switchReturn)symbol=cap;
         unsigned modifiers=(event->isCtrlPressed()?1u:0u)|(event->isShiftPressed()?2u:0u)|(alt?4u:0u);
         /* The IME owns physical keys whenever it is running. This listener is
@@ -3605,19 +3606,25 @@ public slots:
          * state, and it is also how a stray Return could still submit a form.
          * Hand them to the same physical-key sender first; only fall through
          * to WebKit when there is no IMF session or the service refuses. */
-        if(!altKey && !switchReturn && alt && !event->isCtrlPressed() && symbol==cap){
+        const bool altText=!altKey && !switchReturn && alt && !event->isCtrlPressed();
+        if(altText && (!symbol || symbol==cap ||
+           ((cap|32u)>='a' && (cap|32u)<='z' && (symbol|32u)==(cap|32u)))){
             // Cascades exposes the active Alt layer as a boolean. Let the
             // system's current keyboard layout resolve an untranslated keycap.
             const QString translated=event->toUnicode(bb::cascades::KeyModifier::Alt);
-            if(translated.size()==1 && translated.at(0)>=QLatin1Char('0') && translated.at(0)<=QLatin1Char('9'))
+            if(translated.size()==1 && bb10_ime_alt_glyph(cap,translated.at(0).unicode()))
                 symbol=translated.at(0).unicode();
         }
         {
             unsigned qnxModifiers=(event->isShiftPressed()?KEYMOD_SHIFT:0u)|(event->isCtrlPressed()?KEYMOD_CTRL:0u)|(alt?KEYMOD_ALT:0u);
+            qnxModifiers=bb10_ime_alt_modifiers(translatedAlt,m_imeChord.altCap!=0,qnxModifiers);
             int sent=m_engine->physical_key && m_engine->physical_key(m_browser,down,cap,symbol,qnxModifiers,modifiers);
             // A rejected language switch must never submit a web form.
             if(sent || switchReturn){event->accept();return;}
         }
+        // The fallback must deliver the resolved glyph as text. Keeping Alt
+        // here makes WebKit interpret it as a shortcut when IMF is absent.
+        if(altText && bb10_ime_alt_glyph(cap,symbol))modifiers&=~4u;
         int handled=m_engine->qnx_key(m_browser,down,cap,symbol,modifiers);
 
         if(handled)event->accept();

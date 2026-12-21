@@ -1,4 +1,5 @@
 #include "bb10-imf-service.h"
+#include "bb10-ime-chord.h"
 #include "bb10-ime-session-registry.h"
 #include <dlfcn.h>
 #include <stdint.h>
@@ -21,13 +22,6 @@ typedef struct {void* library;int (*init)(void);const void* (*open)(void*);void 
 static IMFAPI api;
 static gsize api_state;
 static gint transactions;
-/* Shift, Ctrl, Alt plus the three lock bits those same keys report while they
- * are held (sys/keycodes.h KEYMODBIT_*_LOCK: 0x100, 0x200, 0x400). The Screen
- * event spells a held Shift as SHIFT_LOCK on the keys that follow, so a word
- * carrying a lock bit is a real state, not noise to strip. The browser
- * normalizes to the transient bits before sending; this mask keeps the event
- * shape check from rejecting a raw word either way. */
-#define IMF_KEY_MODIFIER_MASK 0x707u
 
 static gboolean initialize(void)
 {
@@ -196,13 +190,14 @@ guint32 bb10_imf_session_next_transaction(void)
 }
 gboolean bb10_imf_session_send_key(BB10IMFSession* session,gboolean pressed,guint32 cap,guint32 symbol,guint32 modifiers,guint32 transaction)
 {
-    if(!session || !session->focus_sent || (pressed!=FALSE && pressed!=TRUE) || !cap || !transaction || (modifiers & ~IMF_KEY_MODIFIER_MASK)){
+    if(!session || !session->focus_sent || (pressed!=FALSE && pressed!=TRUE) || !cap || !transaction || (modifiers & ~BB10IMEModifierMask)){
         return FALSE;
     }
     GMainContext* context=g_main_context_default();if(!g_main_context_acquire(context))return FALSE;
     if(session->retiring){g_main_context_release(context);return FALSE;}
     NativeKey event;memset(&event,0,sizeof(event));event.id=pressed?1:2;event.type=1;event.pid=session->pid;event.component=session->component;
-    event.transaction=transaction;event.words[0]=cap;event.words[1]=symbol;event.words[2]=modifiers;
+    event.transaction=transaction;
+    bb10_ime_native_key_words(event.words,cap,symbol,modifiers);
     /* Native Q10 TextField physical-key events consistently carried 2 in the
      * serialized offset-64 source field. Other metadata is still unproved. */
     event.words[9]=2;

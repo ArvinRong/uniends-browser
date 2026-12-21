@@ -2,9 +2,11 @@
 #include "bb10-ime-offsets.h"
 #include "bb10-imf-service.h"
 #include "bb10-ime-key-ledger.h"
+#include "bb10-ime-chord.h"
 #include <stdbool.h>
 #include <string.h>
 #include <sys/keycodes.h>
+G_STATIC_ASSERT(BB10IMENumLock==KEYMOD_NUM_LOCK);
 typedef struct _BB10WPEInputMethod {
     WPEInputMethodContext parent;
     gchar* text;
@@ -14,6 +16,7 @@ typedef struct _BB10WPEInputMethod {
     BB10IMEKeyLedger* key_ledger;
     BB10IMEEditorSnapshot* editor;
     unsigned shifted_literal_cap;
+    BB10IMEPunctuation punctuation;
 } BB10WPEInputMethod;
 typedef struct _BB10WPEInputMethodClass { WPEInputMethodContextClass parent; } BB10WPEInputMethodClass;
 G_DEFINE_TYPE(BB10WPEInputMethod,bb10_wpe_input_method,WPE_TYPE_INPUT_METHOD_CONTEXT)
@@ -93,6 +96,7 @@ static void ime_focus_out(WPEInputMethodContext* context)
     BB10WPEInputMethod* ime=(BB10WPEInputMethod*)context;
     ime->focused=FALSE;
     ime->shifted_literal_cap=0;
+    memset(&ime->punctuation,0,sizeof(ime->punctuation));
     bb10_ime_key_ledger_clear(ime->key_ledger);
     if(ime->editor)bb10_ime_editor_snapshot_invalidate(ime->editor);
     gboolean closed=!ime->native_session || bb10_imf_session_close(ime->native_session);
@@ -166,9 +170,8 @@ static int bb10_ime_commit(WPEInputMethodContext* context,const char* text)
  * scalar in `symbol`, so deliver the pair to WebKit directly and keep the key
  * away from the service: sending it to both would insert the character twice.
  *
- * The same rule covers Alt, which is this keyboard's route to the alternate
- * glyph printed on each key: the device resolves it into `symbol` as well, so
- * the only thing the input service would add is its pinyin interpretation. */
+ * The same rule covers Alt literals outside predictive fields. In ordinary
+ * text, the active input method gets first choice of punctuation width. */
 static gboolean bb10_ime_shifted_literal(unsigned cap,unsigned symbol,unsigned qnx_modifiers)
 {
     if(qnx_modifiers & 0x2u)return FALSE;
@@ -196,7 +199,17 @@ static int bb10_ime_physical_key(WPEInputMethodContext* context,int pressed,unsi
     if(!ime->focused || !ime->native_session)return 0;
     /* A release must follow the same route as its press even when the user
      * lets go of Shift first, or WebKit keeps a latched modifier. */
-    gboolean shifted=bb10_ime_shifted_literal(cap,symbol,qnx_modifiers);
+    unsigned punctuation=bb10_ime_punctuation(&ime->punctuation,ime->web_editor_predictive,
+        pressed,cap,symbol,qnx_modifiers&KEYMOD_ALT,qnx_modifiers&KEYMOD_CTRL);
+    if(punctuation){
+        symbol=punctuation;
+        /* Preserve the actual layer for IMF. The Classic's long-Alt layer
+         * carries NUM_LOCK alone. Only strip modifiers for DOM replay. */
+        wpe_modifiers&=~(WPE_MODIFIER_KEYBOARD_SHIFT|WPE_MODIFIER_KEYBOARD_ALT);
+    }
+    const gboolean sym_key=bb10_ime_is_sym(cap,symbol);
+    if(sym_key)symbol=BB10KeySym;
+    gboolean shifted=!sym_key && !punctuation && bb10_ime_shifted_literal(cap,symbol,qnx_modifiers);
     if(!pressed && ime->shifted_literal_cap && ime->shifted_literal_cap==cap){
         shifted=TRUE;ime->shifted_literal_cap=0;
     }
@@ -231,7 +244,12 @@ static int bb10_ime_physical_key(WPEInputMethodContext* context,int pressed,unsi
      * WebKit here and retire the ledger entry, so a late callback cannot
      * deliver the same key twice. Modifier keys themselves and the reserved
      * Alt+Return chord stay on the service path. */
-    else if(pressed && (qnx_modifiers & 0x6u) && cap!=0xf00d && !(cap>=0xf0e1 && cap<=0xf0ea)){
+    else if(sym_key){
+        /* Acknowledgements for this system command are not text. The
+         * selected character arrives separately through the commit callback. */
+        bb10_ime_key_ledger_discard(ime->key_ledger,transaction);
+    }
+    else if(!punctuation && pressed && (qnx_modifiers & 0x6u) && cap!=0xf00d && !(cap>=0xf0e1 && cap<=0xf0ea)){
         WPEView* view=wpe_input_method_context_get_view(context);
         if(view)bb10_wpe_replay_qnx_key(view,1,cap,symbol,wpe_modifiers);
         bb10_ime_key_ledger_discard(ime->key_ledger,transaction);
