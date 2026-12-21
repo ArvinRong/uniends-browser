@@ -59,6 +59,34 @@ try {
         Copy-Item -LiteralPath $file -Destination $stage -Force
     }
     Copy-Item -LiteralPath "$repo/packaging/bar-descriptor.xml","$repo/packaging/uniends-browser.png" -Destination $stage -Force
+    # Preserve upstream bytes, including the line endings of pinned licenses.
+    $notices = [IO.MemoryStream]::new()
+    try {
+        $files = @('packaging/credits.txt','LICENSE')
+        foreach ($row in Get-Content -LiteralPath "$repo/licenses/SOURCES.sha256") {
+            $digest,$name,$origin = $row -split '  ',3
+            if ($name -notmatch '^[A-Za-z0-9._-]+\.txt$' -or (Get-FileHash -LiteralPath "$repo/licenses/$name").Hash -ne $digest) {
+                throw "Review license text $name"
+            }
+            $files += "licenses/$name"
+        }
+        foreach ($file in $files) {
+            $heading = [Text.Encoding]::UTF8.GetBytes("`n===== $file =====`n")
+            $notices.Write($heading,0,$heading.Length)
+            $bytes = [IO.File]::ReadAllBytes("$repo/$file")
+            $notices.Write($bytes,0,$bytes.Length)
+        }
+        if ($RebuiltEngine -and $RebuiltDependencies) {
+            $expected = Read-BuildHashes "$repo/packaging/notices.sha256" @('upstream-notices.txt')
+            $bytes = [IO.File]::ReadAllBytes("$out/runtime/upstream-notices.txt")
+            $hash = [Security.Cryptography.SHA256]::Create()
+            try { $actual = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','') }
+            finally { $hash.Dispose() }
+            if ($actual -ne $expected['upstream-notices.txt']) { throw 'Upstream notice mismatch. Check the source build.' }
+            $notices.Write($bytes,0,$bytes.Length)
+        }
+        [IO.File]::WriteAllBytes("$stage/THIRD-PARTY-NOTICES.txt",$notices.ToArray())
+    } finally { $notices.Dispose() }
     $qt = "$env:QNX_TARGET/usr/include/qt4"
     $includes = @("-I$qt","-I$qt/QtCore","-I$qt/QtGui","-I$build")
     $ui = "$src/browser-shell"

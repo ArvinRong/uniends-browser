@@ -16,7 +16,7 @@ sudo apt-get install build-essential clang-18 lld-17 lld-18 cmake ninja-build me
   libglib2.0-dev libxml2-utils libsqlite3-dev libicu-dev zlib1g-dev libffi-dev
 ```
 
-Use a dedicated directory per toolchain and per dependency set. The example below assumes a cache populated as described in the next two sections.
+Use a dedicated directory per toolchain and per dependency set. The example below assumes a cache populated as described in the next two sections. The `/mnt/d/bbndk/` paths illustrate the verified Windows + WSL2 Ubuntu 24.04 setup. For the [untested VM or separate Linux host options](BUILD.md#build-environments), substitute the actual SDK mount paths on that machine. Keep the remaining work directories on its local Linux disk.
 
 ```bash
 export BB10_SDK_TARGET=/mnt/d/bbndk/target_10_3_1_995/qnx6
@@ -32,9 +32,20 @@ export BB10_CA_BUNDLE=$HOME/dist/cacert-2026-10-20.pem
 export JOBS=4
 ```
 
+## Populate the cache automatically
+
+After setting the paths above, run [fetch-inputs.sh](../scripts/fetch-inputs.sh) from the project root. This covers the cache preparation in sections 1 and 2. Continue with `bash scripts/build-toolchain.sh` and section 3, or follow [the complete agent workflow](../AGENTS.md). Skip the manual download loop when the cache is ready.
+
+```bash
+bash scripts/fetch-inputs.sh
+bash scripts/fetch-inputs.sh --offline
+```
+
+The first command downloads missing inputs. The second verifies a populated cache without using the network. The script accepts the same Ubuntu `--mirror` arguments as [fetch.py](../deps/fetch.py). It uses the three locked files from [bb10-gcc9](https://github.com/extrowerk/bb10-gcc9/tree/4e163669c021dba5bfae88cb7fa1f5c97dca5e8c), GNU archives, the WPE release, a dated curl CA extract, and the pinned public suffix list. To reproduce that dated list it restores the publication metadata lines to the source at the recorded Git revision and requires a byte-for-byte digest match to the published file. It never downloads the BlackBerry SDK. Review external code and its terms before building. Caches and generated files stay outside the public source inventory.
+
 ## 1. Cross compiler and QNX system libraries
 
-Obtain the [Didacticode BB10 toolchain builder](https://didacticode.ca/blog/development-tools-for-blackberry-10) separately. The exact inputs in [builder.sha256](../deps/builder.sha256) are the original build script and three patch tarballs. The builder directory must contain these files directly. Put autoconf 2.69, binutils 2.35 and GCC 9.3.0 in the GNU archive directory. The script checks [gnu.sha256](../deps/gnu.sha256) and the builder checksums before running any builder code.
+Obtain the [Didacticode BB10 toolchain builder](https://didacticode.ca/blog/development-tools-for-blackberry-10) separately. The exact inputs in [builder.sha256](../deps/builder.sha256) are the original build script and the binutils and GCC patch tarballs. The builder directory must contain these files directly. Put autoconf 2.69, binutils 2.35 and GCC 9.3.0 in the GNU archive directory. The script checks [gnu.sha256](../deps/gnu.sha256) and the builder checksums before running any builder code.
 
 ```bash
 mkdir -p "$BB10_GNU_SOURCES"
@@ -45,11 +56,11 @@ bash scripts/build-toolchain.sh
 "$BB10_TOOLCHAIN/bin/arm-blackberry-qnx8eabi-gcc" -dumpmachine
 ```
 
-The parent of `qnx800` must be empty on first use. The script builds its own Autoconf 2.69, stages QNX headers, ARM start files and libraries under that parent, applies the QNX patches there, then builds Linux-hosted GNU tools. The prefix name follows the builder ABI. Do not substitute a modern QNX SDP of the same name.
+Start with an empty parent for `qnx800`, a new `BB10_DEPS` and a new `BB10_WORK`. Earlier prefixes contain patched headers and cached compiler flags. Keep them separate. The prefix name follows the builder ABI. Do not substitute a modern QNX SDP of the same name.
 
-After installation, [adjust-headers.py](../deps/adjust-headers.py) checks and adjusts six headers in the private toolchain copy for Clang and libc++. A separate step preserves C++ printf names when GLib includes libintl. The script checks input and result hashes, leaving the Windows SDK untouched. A rejected input usually indicates an SDK revision or builder patch mismatch. Keep the pinned inputs together and start a new compiler prefix if they change.
+The build stages the SDK include tree, ARM start files and libraries. It applies the builder's patches only to binutils and GCC, skips its target-header patch, and builds binutils, the GCC driver and libgcc. The target C++ runtime is LLVM libc++. [The full header comparison](../tests/check-sdk-headers.py) checks each original file against the staged copy by relative path and contents. Binutils also installs its own headers. The [pinned hashes](../deps/sdk-headers.sha256) check the subset previously touched by the builder and port before compiling dependencies or WebKit. Recreate a prefix on mismatch.
 
-The target uses ARMv7 little endian, Thumb, softfp and emulated TLS. [qnx-env.sh](../scripts/qnx-env.sh) sets the search paths. [qnx-compiler.py](../deps/recipes/qnx-compiler.py) invokes Linux Clang 18 for compilation and the QNX GNU driver for final linking. The libc++ overlay in the next step changes the C header namespace behavior only for those builds. It never patches the installed SDK.
+Clang searches the project's [compatibility headers](../deps/compat/) before the unmodified SDK include tree. They use `#include_next` and scoped definitions to expose C declarations to libc++, preserve packing and avoid C++ macro collisions. The [GLib adjustment](../deps/adjust-headers.py) is confined to the separately built gettext header. The compiler targets ARMv7 little endian, Thumb, softfp and emulated TLS. [qnx-env.sh](../scripts/qnx-env.sh) sets the search paths. [qnx-compiler.py](../deps/recipes/qnx-compiler.py) invokes Clang 18 for compilation and the QNX GNU driver for linking.
 
 The WebKit link uses a [GCC specs file](../cmake/qnx-wpe.specs) to select Ubuntu LLD 17. The driver supplies the QNX ABI and start files. LLD resolves backward references among the static archives. The child executables use the BB10 loader at `/usr/lib/ldqnx.so.2`. Keep GNU ld in the toolchain for dependency builds.
 
@@ -67,7 +78,7 @@ python3 deps/fetch.py "$BB10_SOURCES"
 python3 deps/fetch.py "$BB10_SOURCES" --offline
 ```
 
-The optional downloader uses the Ubuntu package pool. Retired revisions may require an Ubuntu archive snapshot. Pass one or more `--mirror https://.../ubuntu` roots that expose a `pool/` directory, or prepopulate the flat cache with the locked files. Use `--offline` alone on a disconnected builder. An existing file with the wrong hash causes an error. The builder verifies the cache again before extraction.
+The downloader checks the live Ubuntu pool first and falls back on HTTP 404 to the [2026-11-01 snapshot](https://snapshot.ubuntu.com/ubuntu/20261101T000000Z/). Both use the same pinned checksums. To replace these defaults, pass one or more `--mirror https://.../ubuntu` roots that expose a `pool/` directory, or prepopulate the flat cache with the locked files. Use `--offline` alone on a disconnected builder. An existing file with the wrong hash causes an error. The builder verifies the cache again before extraction.
 
 ## 3. Target sysroot
 
@@ -83,7 +94,7 @@ The dependency driver runs these stages in order. See [build-deps.sh](../scripts
 | Output under BB10_DEPS | Purpose |
 | --- | --- |
 | `deps/` | Verified Ubuntu source trees unpacked with their distribution patches and selected LLVM subtrees |
-| `c-overlay/`, `sysroot/include/c++/v1`, `sysroot/lib/` | Target headers, libc++, libc++abi and static target libraries |
+| `sysroot/include/c++/v1`, `sysroot/lib/` | Target headers, libc++, libc++abi and static target libraries |
 | `build/runtime-probe/libbb10-aeabi.a` | ARM memory helpers from compiler-rt |
 | `build/sqlite-hostgen/`, `sysroot/lib/libsqlite3.a` | Native SQLite code generator and separately compiled ARM amalgamation |
 | `build/cross.ini` | Meson cross file with target-only pkg-config search paths |
@@ -92,7 +103,7 @@ The dependency driver runs these stages in order. See [build-deps.sh](../scripts
 | `build/gnutls-p11-research/` | PKCS#11-enabled GnuTLS used in the final engine link |
 | `build/glib-networking-qnx/tls/` | Static GIO TLS backend and base library |
 
-ICU uses a native tools build followed by a cross build. The graphics stack includes the compression and image libraries, FreeType, HarfBuzz, fontconfig and epoxy. The network build includes GLib/GIO, libpsl, IDN, nghttp2, libsoup, the GnuTLS prerequisites and the static TLS backend. The first GnuTLS install supplies configure-time metadata. The final link uses the explicit provider build. Keep the entire dependency directory, including the listed build subdirectories.
+ICU uses a native tools build followed by a cross build. The graphics stack includes the compression and image libraries, FreeType, HarfBuzz, fontconfig and epoxy. The network build includes GLib/GIO, libpsl, IDN, nghttp2, libsoup, the GnuTLS prerequisites and the static TLS backend. Both GnuTLS builds use the C API only. The optional C++ bindings are disabled to avoid a dependency on GNU libstdc++. The first GnuTLS install supplies configure-time metadata. The final link uses the explicit provider build. Keep the entire dependency directory, including the listed build subdirectories.
 
 A failed step leaves `logs/<step>.log`. Fix the first error and repeat the same command at the same paths. Only successful steps receive a marker in `completed/`. Use a fresh prefix after changing archives, SDK, compiler, paths or previously completed recipes. The driver rejects other populated directories. Reduce JOBS on a memory-limited host.
 

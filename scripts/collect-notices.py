@@ -1,4 +1,5 @@
 """Collect upstream license evidence from the pinned source build, for review."""
+import argparse
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -30,7 +31,27 @@ extra = {
 }
 
 
-def collect():
+def package_notices(records):
+    # The Windows step adds the project's own license and licenses/ for
+    # both build routes. Keep every upstream path, sharing identical texts.
+    groups = {}
+    for name, data in sorted(records.items()):
+        if name.startswith("project/"):
+            continue
+        data.decode("utf8")
+        if b"\0" in data:
+            raise ValueError(name)
+        groups.setdefault(data, []).append(name)
+    output = repo / "out/runtime/upstream-notices.txt"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("wb") as stream:
+        for data, names in groups.items():
+            stream.write(("\n===== " + "\n      ".join(names) + " =====\n").encode())
+            stream.write(data + b"\n")
+    print(f"Upstream notice digest {sha256(output.read_bytes()).hexdigest()}")
+
+
+def collect(directory=None, package=False):
     deps = Path(os.environ["BB10_DEPS"]) / "deps"
     wpe = Path(os.environ["BB10_WORK"]) / "wpewebkit-2.54.2"
     gcc = Path(os.environ["BB10_TOOLCHAIN"]).parent / "builder/src/gcc-9.3.0"
@@ -59,9 +80,11 @@ def collect():
         if path.is_file() and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "PATENTS")):
             name = wpe.name + "/" + path.relative_to(wpe).as_posix()
             if name not in records:
+                path.resolve(strict=True).relative_to(wpe.resolve())
                 add(name, path.read_bytes())
     for path in sorted((wpe / "Source/ThirdParty/xdgmime/src").glob("*.[ch]")):
         # Several files begin with a separate editor-mode comment.
+        path.resolve(strict=True).relative_to(wpe.resolve())
         blocks = path.read_bytes().split(b"*/")
         for block in blocks[:-1]:
             block = block.strip()
@@ -92,6 +115,19 @@ def collect():
             raise ValueError("Review new source: " + name)
     if covered != extra.keys():
         raise ValueError("Review source inventory: " + str(covered ^ extra.keys()))
+    if package:
+        package_notices(records)
+    if directory is not None:
+        directory.mkdir(parents=True, exist_ok=False)
+        index = []
+        for name, data in sorted(records.items()):
+            path = directory / name
+            path.resolve().relative_to(directory.resolve())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(data)
+            index.append(f"{sha256(data).hexdigest()}  {name}\n")
+        (directory / "SHA256SUMS").write_text("".join(index), encoding="utf8")
     output = repo / "out/third-party-evidence.txt"
     output.parent.mkdir(exist_ok=True)
     with output.open("wb") as stream:
@@ -103,4 +139,8 @@ def collect():
 
 
 if __name__ == "__main__":
-    collect()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, help="Also save individual review records in a new directory")
+    parser.add_argument("--package", action="store_true", help="Prepare the source build's upstream notice file")
+    args = parser.parse_args()
+    collect(args.directory, args.package)

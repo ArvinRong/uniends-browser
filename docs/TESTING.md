@@ -8,6 +8,20 @@ Use a plain web text field with synthetic text. Compare it with a native text fi
 - Compare parentheses and underscore with a native plain text field in both Chinese and English. Match the active keyboard's punctuation settings. Verify digits, URL and password entry independently.
 - Test held Alt and locked Alt separately. For the locked case, hold Alt until the indicator appears and release it before pressing T three times, then Y, U and W on the Classic QWERTY layout. Compare all characters with the native field. Unlock Alt and check that T types a normal letter again. Repeat after switching focus.
 
+## Input session comparison
+
+Build separate packages with `BB10_DIRECT_IMF=ON` and `OFF` as described in [Build](BUILD.md). Use `--full` for the regular package and `--full --no-direct-imf` for the experimental one. Check that the opposite mode fails for each package. Before each installation record the package digest. The same application ID replaces the previous build.
+
+1. Use a local page with an empty text field, a prefilled text field, a textarea and a password field. Use synthetic text only. Test the address bar independently.
+2. In each field type a letter, change languages with Alt+Return, compose a Chinese word, commit it, then press Backspace. Check that the language chooser closes and each key acts once. Verify that Alt+Return never submits a form. Compare English suggestions with a system text field on the same device.
+3. Tap the same nonempty field again to enter native editing. Drag the caret, switch fields, then switch apps and return. Check the selection, composition and first key after each transition. Repeat on the Classic using its trackpad.
+4. Compare WPE focus and native editor focus separately. Record missing composition as a limitation even when physical keys work. Do not log entered text or clipboard contents.
+5. On a Classic with a QWERTY keypad, hold Alt and check the system indicator. Test Alt+W (1), Alt+J (semicolon) and Alt+A (@) separately. Try releasing Alt before the other key. Confirm each glyph appears once, ordinary typing resumes, and Alt+Return still switches languages. Use the corresponding printed keys on other layouts. Digits alone cannot verify a working input session.
+
+## Packaged notices
+
+Extract `native/assets/THIRD-PARTY-NOTICES.txt` from a local BAR. Verify its UTF-8 credits, original MIT grant, applicable LGPL texts and upstream records. In a disposable source build, change one byte of `out/runtime/upstream-notices.txt`. Both the full build and the full package check must reject that input. Restore the original before further tests.
+
 ## Linux host
 
 Use a C compiler with ASan and UBSan, pkg-config, GLib development headers and SQLite development files. If only the SQLite runtime is available, set `SQLITE_INCLUDE` to the directory containing the matching header. Run from the repository root.
@@ -33,7 +47,13 @@ The first command checks FILES.txt, current non-ignored files and reachable Git 
 
 ## Cross compiler and target headers
 
-With the [source build environment](DEPENDENCIES.md) set, run `bash tests/check-sysroot.sh` after the dependency build. It links small C and C++ programs, checks the ARM loader, exercises libc++ with the QNX and GLib headers and verifies the selected TLS provider configuration. The C++ runtime was built with exceptions disabled, so use `-fno-exceptions` in standalone samples. Inspect the first failing compiler or linker invocation before starting WebKit.
+After any toolchain, dependency or WebKit build, rerun the complete byte comparison from the checkout. A missing, modified or hard-linked original must fail. Additional binutils headers are allowed.
+
+```bash
+python3 tests/check-sdk-headers.py "$BB10_SDK_TARGET/usr/include" "$BB10_TOOLCHAIN/include"
+```
+
+With the [source build environment](DEPENDENCIES.md) set, run `bash tests/check-sysroot.sh` after the dependency build. It checks SDK hashes and both header include orders, compiles C11 and C++23 probes, links small C and C++ programs, checks the ARM loader, exercises libc++ with the QNX and GLib headers and verifies the selected TLS provider configuration. The C++ runtime was built with exceptions disabled, so use `-fno-exceptions` in standalone samples. Inspect the first failing compiler or linker invocation before starting WebKit.
 
 ## Device fixtures
 

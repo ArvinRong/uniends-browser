@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 : "${root:?Use scripts/build-deps.sh}"
-python3 "$task/prepare-c-headers.py"
 python3 "$task/patch-libcxx-qnx.py"
 cmake -S "$root/deps/llvm-toolchain-18_18.1.3/runtimes" -B "$root/build/cxx18-v3" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$repo/cmake/qnx-modern-toolchain.cmake" \

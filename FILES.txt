@@ -1,6 +1,7 @@
 .gitattributes
 .github/workflows/ci.yml
 .gitignore
+AGENTS.md
 CHANGELOG.md
 CONTRIBUTING.md
 FILES.txt
@@ -16,6 +17,14 @@ cmake/qnx-wpe-toolchain.cmake
 cmake/qnx-wpe.specs
 deps/adjust-headers.py
 deps/builder.sha256
+deps/compat/math.h
+deps/compat/stddef.h
+deps/compat/stdint.h
+deps/compat/strings.h
+deps/compat/sys/cdefs.h
+deps/compat/sys/sysmacros.h
+deps/compat/sys/types.h
+deps/compat/wchar.h
 deps/fetch.py
 deps/gnu.sha256
 deps/recipes/CMakeLists.txt
@@ -74,6 +83,7 @@ deps/recipes/qnx-compiler.py
 deps/recipes/qnx-glib-cross.ini
 deps/recipes/qnx-mutex-layout.c
 deps/recipes/sqlite-target/CMakeLists.txt
+deps/sdk-headers.sha256
 deps/sources.py
 deps/sources.sha256
 deps/unpack.py
@@ -110,6 +120,8 @@ licenses/engine-archives.list
 licenses/p11-kit.txt
 licenses/simdutf.txt
 packaging/bar-descriptor.xml
+packaging/credits.txt
+packaging/notices.sha256
 packaging/runtime.sha256
 packaging/uniends-browser.png
 patches/upstream.sha256
@@ -120,6 +132,7 @@ scripts/build-toolchain.sh
 scripts/build.ps1
 scripts/cmake-args.sh
 scripts/collect-notices.py
+scripts/fetch-inputs.sh
 scripts/import-runtime.ps1
 scripts/install-device.ps1
 scripts/prepare-host.sh
@@ -210,6 +223,7 @@ tests/check-bar.py
 tests/check-engine.py
 tests/check-project.py
 tests/check-public-tree.py
+tests/check-sdk-headers.py
 tests/check-sysroot.sh
 tests/clipboard-host-test.c
 tests/ime-key-ledger-host-test.c
@@ -218,6 +232,7 @@ tests/ime-session-host-test.c
 tests/pages/touch-scroll.html
 tests/pages/trackpad.html
 tests/pages/word-caret-tap.html
+tests/relink-glib-probe.py
 tests/run.sh
 tests/script-dialog-host-test.c
 tests/tab-list-host-test.c

@@ -6,6 +6,7 @@ export task="$repo/deps/recipes"
 export root=${BB10_DEPS:?Set BB10_DEPS to a new, dedicated directory}
 export JOBS=${JOBS:-4}
 source "$repo/scripts/qnx-env.sh"
+python3 "$repo/deps/recipes/prepare-c-headers.py"
 for dir in "$BB10_TOOLCHAIN" "$repo" "$root"; do
     [[ "$dir" =~ ^/[a-zA-Z0-9._/-]+$ && "$dir" != / ]] || { echo "Use a simple absolute path: $dir" >&2; exit 2; }
 done

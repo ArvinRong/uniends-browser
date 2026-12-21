@@ -16,7 +16,33 @@
 | :---: | :---: | :---: |
 | ![浏览 Example Domain，底部地址栏已选中](docs/screenshots/classic-toolbar.png) | ![书签、历史、隐身模式与标签页](docs/screenshots/classic-tabs.png) | ![电脑版、页面缩放及下载](docs/screenshots/classic-actions.png) |
 
-## 开始使用
+## 让 Agent 帮你构建
+
+用 GitHub 的 **Code → Download ZIP** 下载源码并解压，或克隆仓库。用有本机终端权限的 Agent 打开包含 [AGENTS.md](AGENTS.md) 的目录，直接说下面这句话即可。
+
+> 帮我编译生成 BAR。
+
+如果工具没有自动读取仓库说明，可以说「先读根目录的 AGENTS.md，按完整源码流程构建并校验 BAR」。也可以一次完成构建和安装，把下方占位符换成手机当前的 Wi‑Fi IP。
+
+> 参考 AGENTS.md，帮我编译生成 BAR，校验通过后通过 Wi‑Fi 安装到我的黑莓手机并启动。手机 IP 是〈手机 Wi‑Fi IPv4〉。
+
+### 构建环境
+
+| 方案 | 验证情况 | 使用方式 |
+| --- | --- | --- |
+| Windows + WSL2 Ubuntu 24.04（x86-64） | **已验证，默认推荐** | 两边共用一份源码，通过 WSL 挂载路径读取 Windows SDK。 |
+| Windows + Ubuntu 24.04 虚拟机（x86-64） | 可选，未验证 | 将 SDK 目录挂载到虚拟机，在虚拟机的 Linux 磁盘上编译。 |
+| Windows + 独立 Ubuntu 24.04 主机（x86-64） | 可选，未验证 | 两台机器使用同一份源码，将 Linux 构建产物传回 Windows。 |
+
+Linux 负责编译交叉工具链、依赖库和 WPE WebKit，Windows 负责编译 Cascades 界面、打包 BAR 和安装。已有校验通过的 BAR 时，仅用 Windows 即可安装，无需 WSL。
+
+如需尝试[非 WSL 方案](docs/BUILD.md#build-environments)，请告诉 Agent 使用哪台虚拟机或主机，以及该环境中 SDK 的挂载路径。两端使用同一个源码 ZIP 或同一提交。将 Linux 生成的 `out/host-deps/`、`out/runtime/`、`out/engine.sha256` 和 `out/trust.sha256` 一起按原路径复制到干净的 Windows 源码目录，再打包校验。
+
+- **电脑**需准备 PowerShell 7、Python 3.9 或更高版本和自备的 Windows 版 BB10 Native SDK（target 10.3.1.995、host 10.3.1.12，含兼容的 Java 环境）。Agent 会检查环境并下载校验公开构建依赖。首次编译可能需要数小时。仅构建时无需连接手机。
+- **交付**包括 `out/` 下未签名 BAR 的完整路径、版本、大小和 SHA-256。请保留校验值，方便稍后安装。
+- **安装**时将电脑和手机接入同一可信局域网，在手机开启开发模式并解锁。在「设置 → 关于 → 网络」查看 Wi‑Fi 地址。只在电脑上的交互窗口输入开发模式密码，核对型号和 IP 后确认。不要把密码发给 Agent。旧版 WPE FCC Lab 与本应用 ID 相同，更新前先保存页面。
+
+## 手动构建与安装
 
 本仓库提供源码与构建脚本。请自备 BlackBerry 10 SDK，构建**用于开发模式安装的未签名 BAR**。仓库不附带 SDK、预编译安装包或签名密钥，也不提供代签服务。分发构建产物前请先阅读[源码与运行时审查说明](docs/DISTRIBUTION.md)。
 

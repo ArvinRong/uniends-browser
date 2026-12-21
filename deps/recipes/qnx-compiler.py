@@ -20,7 +20,7 @@ base = [f'-ffile-prefix-map={root}=/build/deps', f'-ffile-prefix-map={prefix}=/b
         '-mthumb', '-fPIC', '-nostdinc', '-DBB10_USE_LIBCPP']
 if cpp:
     base += ['-nostdinc++', '-isystem', str(root/'sysroot/include/c++/v1')]
-base += ['-isystem', str(root/'c-overlay'), '-isystem', str(prefix/'include'),
+base += ['-isystem', str(Path(__file__).resolve().parents[1]/'compat'), '-isystem', str(prefix/'include'),
          '-isystem', '/usr/lib/llvm-18/lib/clang/18/include']
 if any(arg in args for arg in ('-c', '-E', '-S', '-fsyntax-only', '--version', '-v', '-dumpmachine')):
     raise SystemExit(subprocess.call([clang, *base, *args]))

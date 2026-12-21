@@ -37,7 +37,13 @@ if __name__ == '__main__':
     parser.add_argument('--mirror', action='append', help='Ubuntu archive root, repeat to add fallback snapshots')
     parser.add_argument('--offline', action='store_true', help='Verify the complete local archive cache without downloading')
     args = parser.parse_args()
-    mirrors = args.mirror or ['https://archive.ubuntu.com/ubuntu']
+    # Ubuntu retires superseded source packages from the live pool. The
+    # November snapshot still carries the pinned Expat revision, for example.
+    # An explicit mirror list must stay exclusive for offline/private mirrors.
+    mirrors = args.mirror or [
+        'https://archive.ubuntu.com/ubuntu',
+        'https://snapshot.ubuntu.com/ubuntu/20261101T000000Z',
+    ]
     args.directory.mkdir(parents=True, exist_ok=True)
     inputs(args.directory, None if args.offline else obtain)
     print('Source cache verified')

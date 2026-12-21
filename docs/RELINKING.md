@@ -68,6 +68,31 @@ python3 tests/check-engine.py out/changed
 (cd out/changed && sha256sum libWPEWebKit-2.0.so.1 libWPEInjectedBundle.so WPEWebProcess WPENetworkProcess > engine.sha256)
 ```
 
-Verify the intended change in the new ELF. In a separate packaging checkout, copy the four changed-set ELF files to out/runtime and the generated engine.sha256 to out. Stage the trust libraries, CA data, host dependencies and trust manifest from the matching build. Follow the Windows steps in [Build](BUILD.md) with both rebuilt switches. Verify the BAR before [installing it](INSTALL.md). Keep the baseline and modified outputs separate.
+Verify the intended change in the new ELF. In a separate packaging checkout, copy the four changed-set ELF files to out/runtime and the generated engine.sha256 to out. Stage the matching upstream-notices.txt, trust libraries, CA data, host dependencies and trust manifest from the matching build. Follow the Windows steps in [Build](BUILD.md) with both rebuilt switches. Verify the BAR before [installing it](INSTALL.md). Keep the baseline and modified outputs separate.
 
-The [distribution review](DISTRIBUTION.md) lists additional checks for the SDK and other runtime components.
+## Rehearse a GLib change without installing it
+
+Use a trusted, completed build with the GLib Meson build directory intact. Run these commands in the Linux project with the original build variables. Use a fresh output directory for every run. The [test helper](../tests/relink-glib-probe.py) compiles a copy of gstrfuncs.c with an extra read-only marker, then replaces just that member of a copy of the ARM archive. It leaves the installed GLib and baseline engine unchanged.
+
+```bash
+set -euo pipefail
+source scripts/qnx-env.sh
+python3 scripts/collect-notices.py --directory out/review-notices
+(cd out/review-notices && sha256sum --quiet -c SHA256SUMS)
+python3 tests/relink-glib-probe.py out/probe-library
+python3 scripts/relink-engine.py out/probe-engine out/probe-library/libglib-2.0.a
+cp out/runtime/{libWPEInjectedBundle.so,WPEWebProcess,WPENetworkProcess} out/probe-engine/
+python3 tests/check-engine.py out/probe-engine
+(cd out/probe-engine && sha256sum libWPEWebKit-2.0.so.1 libWPEInjectedBundle.so WPEWebProcess WPENetworkProcess > engine.sha256)
+python3 - <<'PY'
+from pathlib import Path
+for directory, expected in [('runtime', False), ('probe-engine', True)]:
+    data = (Path('out') / directory / 'libWPEWebKit-2.0.so.1').read_bytes()
+    if (b'UNIENDS_GLIB_RELINK_PROBE_V1' in data) != expected:
+        raise SystemExit('Unexpected GLib marker in ' + directory)
+PY
+```
+
+Follow the separate Windows packaging steps above with `out/probe-engine` as the changed set. Use `-LinkMaps` for both builds. Compare the extracted engine in each BAR with the staged engine and check the marker again. Never release the probe build. This tests a link and package change. It cannot establish installability or validate library behavior on a phone.
+
+Keep the unpacked notice records and their checksum index separate from the source tar. The collector includes optional code and build tools. Match the records to actual link inputs and retain upstream data and attribution terms. Record external builder hashes separately. The [distribution review](DISTRIBUTION.md) lists additional checks for the SDK and other runtime components.

@@ -16,7 +16,31 @@ Uniends Browser runs as a separate Cascades application. It keeps the address ba
 | :---: | :---: | :---: |
 | ![Example Domain with the bottom address bar focused](docs/screenshots/classic-toolbar.png) | ![Left drawer with bookmarks, history, incognito mode and tabs](docs/screenshots/classic-tabs.png) | ![Right drawer with desktop mode, page zoom and downloads](docs/screenshots/classic-actions.png) |
 
-## Getting started
+## Build with a local agent
+
+Clone this repository or extract the GitHub source ZIP. Open the directory containing [AGENTS.md](AGENTS.md) in an agent with terminal access and give it this prompt.
+
+> Build and verify a BAR from this source.
+
+If your agent does not load project instructions automatically, tell it to read `AGENTS.md` first. To include installation, replace the placeholder with the phone's current Wi-Fi IP.
+
+> Follow AGENTS.md to build and verify the BAR, then install it over Wi-Fi on my BlackBerry at <phone Wi-Fi IPv4> and launch it.
+
+### Build environments
+
+| Setup | Verification | How to use it |
+| --- | --- | --- |
+| Windows + WSL2 Ubuntu 24.04 (x86-64) | **Verified, recommended** | Share the checkout and read the Windows SDK through WSL mounts. |
+| Windows + Ubuntu 24.04 VM (x86-64) | Optional, untested | Mount the SDK in the VM and build on the VM's Linux disk. |
+| Windows + separate Ubuntu 24.04 machine (x86-64) | Optional, untested | Use matching source trees and transfer the Linux outputs back to Windows. |
+
+Linux builds the cross-toolchain, dependencies and WPE WebKit. Windows builds the Cascades shell and packages the BAR. To try a [non-WSL setup](docs/BUILD.md#build-environments), tell the agent which Linux environment to use and where it can read the SDK. Installing an already verified BAR from Windows does not require WSL.
+
+Prepare PowerShell 7, Python 3.9+ and your own Windows BB10 Native SDK (target 10.3.1.995 and host 10.3.1.12) with compatible Java. The agent can fetch pinned public inputs. The first WebKit build may take hours. Expect the local BAR path, version, size and SHA-256. A build alone needs no device.
+
+For installation, unlock the phone, enable Development Mode and connect it to the same trusted LAN. Read the Wi-Fi IP under **Settings → About → Network**. Type the development password only in the local interactive prompt. Check the phone model and IP before confirming. This app updates the same ID as WPE FCC Lab.
+
+## Manual build and installation
 
 This source distribution includes build scripts for creating an **unsigned Development Mode BAR** with your own BlackBerry 10 SDK. No SDK, prebuilt BAR, signing keys or signing service are included. See the [source and runtime review](docs/DISTRIBUTION.md) before sharing a build.
 
@@ -45,4 +69,4 @@ Video, Web Audio, media streams and WebGL are disabled. Resource-heavy pages and
 
 ## License
 
-Original project code and documentation owned by Rongl are available under [MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and the [relinking guide](docs/RELINKING.md) before redistributing a build. This independent project is unaffiliated with BlackBerry.
+Original project code and documentation owned by Rongl are available under [MIT](LICENSE). Review the [SDK and library requirements](docs/DISTRIBUTION.md) before building. Public SDK coverage for the web input method calls and redistribution rights for linked startup objects remain unconfirmed. See [third-party notices](THIRD_PARTY_NOTICES.md) and the [relinking guide](docs/RELINKING.md) before redistributing a build. This independent project is unaffiliated with BlackBerry.

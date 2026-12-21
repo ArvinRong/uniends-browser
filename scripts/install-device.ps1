@@ -10,10 +10,13 @@ $path = (Resolve-Path -LiteralPath $Bar).Path
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $Sha256) {
     throw 'BAR checksum mismatch. Check the build and the expected digest.'
 }
-$bin = Split-Path (Get-Command blackberry-deploy.bat -CommandType Application).Source
+# Multiple SDK or Java installs can match. Use the first executable on PATH.
+$bin = Split-Path (Get-Command blackberry-deploy.bat -CommandType Application -TotalCount 1).Source
 $jar = (Resolve-Path -LiteralPath (Join-Path $bin '../lib/BarDeploy.jar')).Path
-$java = (Get-Command java.exe -CommandType Application).Source
+$java = (Get-Command java.exe -CommandType Application -TotalCount 1).Source
 if ($WhatIfPreference) {
+    & $java -version
+    if ($LASTEXITCODE -ne 0) { throw 'Java failed the local startup check.' }
     [void]$PSCmdlet.ShouldProcess($Device.ToString(), "Install and launch $path")
     return
 }

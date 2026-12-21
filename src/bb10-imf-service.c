@@ -17,8 +17,7 @@ G_STATIC_ASSERT(sizeof(NativeFocus)==48 && offsetof(NativeFocus,style)==32);
 G_STATIC_ASSERT(sizeof(NativeKey)==72 && offsetof(NativeKey,words)==28);
 G_STATIC_ASSERT(sizeof(NativeText)==sizeof(BB10IMEOwnedText) && offsetof(NativeText,spans)==offsetof(BB10IMEOwnedText,spans));
 struct BB10IMFSession {const void* native;guint32 pid,component;guint64 epoch,focus_style;BB10IMEDispatch* queue;gboolean focus_sent,retiring;};
-typedef struct {int32_t left,top,right,bottom;} NativeCaret;
-typedef struct {void* library;int (*init)(void);const void* (*open)(void*);void (*close)(const void*);int (*dispatch)(void*);int (*cursor_changed)(const void*,const NativeCaret*);} IMFAPI;
+typedef struct {void* library;int (*init)(void);const void* (*open)(void*);void (*close)(const void*);int (*dispatch)(void*);} IMFAPI;
 static IMFAPI api;
 static gsize api_state;
 static gint transactions;
@@ -32,7 +31,6 @@ static gboolean initialize(void)
             api.open=(const void*(*)(void*))dlsym(api.library,"ictrl_open_session");
             api.close=(void(*)(const void*))dlsym(api.library,"ictrl_close_session");
             api.dispatch=(int(*)(void*))dlsym(api.library,"ictrl_dispatch_event");
-            api.cursor_changed=(int(*)(const void*,const NativeCaret*))dlsym(api.library,"ictrl_cursor_changed");
         }
         /* Keep this reference and initialization for the test process lifetime:
          * close_session alone does not prove that callbacks have stopped. */

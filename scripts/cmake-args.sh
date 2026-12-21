@@ -1,7 +1,8 @@
 for pair in 'GLib_LIBRARY:glib' 'GLib_Object_LIBRARY:gobject' 'GLib_Module_LIBRARY:gmodule' 'GLib_Thread_LIBRARY:gthread' 'GLib_Gio_LIBRARY:gio' 'GLib_GioUnix_LIBRARY:gio'; do
     glib_args+=("-D${pair%%:*}=$root/sysroot/lib/lib${pair#*:}-2.0.a")
 done
-cmake -S "$src" -B "$build" -G Ninja \
+case "${BB10_DIRECT_IMF:=ON}" in ON|OFF) ;; *) echo 'BB10_DIRECT_IMF must be ON or OFF' >&2; exit 2;; esac
+cmake -S "$src" -B "$build" -G Ninja -DBB10_DIRECT_IMF="$BB10_DIRECT_IMF" \
   -DCMAKE_TOOLCHAIN_FILE="$repo/cmake/qnx-wpe-toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_RPATH=ON -DBB10_SYSROOT="$root/sysroot" \
   -DBB10_RESEARCH_STATIC_TLS=ON -DBB10_RESEARCH_PKCS11_TLS=ON -DBB10_RESEARCH_EMBEDDED_VIEW=ON -DBB10_RESEARCH_IPC=ON \
   -DBB10_QNX_SCREEN_LIBRARY="$QNX_TARGET/arm-blackberry-qnx8eabi/usr/lib/libscreen.so" -DBB10_PORT_DIR="$task" -DBB10_BUILD_ROOT="$root" \

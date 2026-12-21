@@ -106,7 +106,7 @@ Source/WebKit/NetworkProcess/cache/NetworkCacheData.cpp	H067	2026-12-20 624bb73
 Source/WebKit/Platform/IPC/Connection.cpp	H068	2026-12-20 624bb73, 2026-12-20 d51cc81
 Source/WebKit/Platform/IPC/Connection.h	H069	2026-12-20 624bb73
 Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp	H070	2026-12-20 624bb73
-Source/WebKit/PlatformWPE.cmake	upstream build rules	2026-12-20 624bb73, 2026-12-20 d51cc81, 2026-12-20 464b140, 2026-12-21 85866a4
+Source/WebKit/PlatformWPE.cmake	upstream build rules	2026-12-20 624bb73, 2026-12-20 d51cc81, 2026-12-20 464b140, 2026-12-21 85866a4, 2026-12-22 optional IMF selection
 Source/WebKit/Shared/AuxiliaryProcess.cpp	H071	2026-12-20 624bb73, 2026-12-20 d51cc81
 Source/WebKit/Shared/AuxiliaryProcess.h	H072	2026-12-20 624bb73
 Source/WebKit/Shared/AuxiliaryProcess.messages.in	H073	2026-12-20 624bb73

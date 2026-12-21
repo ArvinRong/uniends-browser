@@ -6,13 +6,14 @@ task="$repo/src"
 root=${BB10_DEPS:?Set BB10_DEPS to the QNX dependency tree}
 work=${BB10_WORK:?Set BB10_WORK to a dedicated Linux build directory}
 source "$repo/scripts/qnx-env.sh"
+python3 "$repo/deps/recipes/prepare-c-headers.py"
 export PKG_CONFIG_LIBDIR="$root/sysroot/lib/pkgconfig"
 src="$work/wpewebkit-2.54.2"
 build="$work/build"
 mode=${1:-build}
 case "$mode" in configure|build) ;; *) echo 'Expected configure or build' >&2; exit 2;; esac
 for input in "$QNX_TARGET/bin/arm-blackberry-qnx8eabi-gcc" "$root/sysroot/lib/libc++.a" \
-    "$root/c-overlay/stddef.h" "$root/build/runtime-probe/libbb10-aeabi.a"; do
+    "$repo/deps/compat/stddef.h" "$root/build/runtime-probe/libbb10-aeabi.a"; do
     [[ -f "$input" ]] || { echo "Missing $input" >&2; exit 1; }
 done
 mkdir -p "$work"
@@ -43,5 +44,7 @@ mkdir -p "$out"
 for binary in lib/libWPEWebKit-2.0.so.1 lib/libWPEInjectedBundle.so bin/WPEWebProcess bin/WPENetworkProcess; do
     "$QNX_TARGET/bin/arm-blackberry-qnx8eabi-strip" --strip-unneeded -o "$out/${binary##*/}" "$build/$binary"
 done
-python3 "$repo/tests/check-engine.py" "$out"
+python3 "$repo/tests/check-engine.py" "$out" --direct-imf "$BB10_DIRECT_IMF"
+python3 "$repo/scripts/collect-notices.py" --package
+(cd "$out"; sha256sum --check "$repo/packaging/notices.sha256")
 (cd "$out"; sha256sum libWPEWebKit-2.0.so.1 libWPEInjectedBundle.so WPEWebProcess WPENetworkProcess > ../engine.sha256)

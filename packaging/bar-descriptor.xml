@@ -19,6 +19,7 @@
   <asset path="WPEWebProcess" type="Qnx/Elf">bin/WPEWebProcess</asset>
   <asset path="WPENetworkProcess" type="Qnx/Elf">bin/WPENetworkProcess</asset>
   <asset path="test-ca.pem">assets/ca-bundle.pem</asset>
+  <asset path="THIRD-PARTY-NOTICES.txt">assets/THIRD-PARTY-NOTICES.txt</asset>
   <asset path="bb10browser_zh_CN.qm">assets/translations/bb10browser_zh_CN.qm</asset>
   <icon><image>uniends-browser.png</image></icon>
   <asset path="uniends-browser.png">uniends-browser.png</asset>

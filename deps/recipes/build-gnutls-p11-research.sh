@@ -24,9 +24,10 @@ export CFLAGS='-O2 -fPIC -std=gnu11'
 export CPPFLAGS="-I$root/sysroot/include -DBB10_RESEARCH_MANUAL_PKCS11_ONLY=1"
 export LDFLAGS="-L$prefix/lib -L$root/sysroot/lib"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig:$root/sysroot/lib/pkgconfig"
-if ! test -f config.status; then
+# The engine uses GnuTLS' C API. Its optional C++ bindings require libstdc++.
+if ! test -f config.status || ! grep -q -- '--disable-cxx' config.status; then
   "$root/deps/gnutls28-3.8.3/configure" --host=arm-blackberry-qnx8eabi --build=x86_64-pc-linux-gnu \
-    --disable-shared --enable-static --disable-doc --disable-tests --disable-tools --disable-nls \
+    --disable-cxx --disable-shared --enable-static --disable-doc --disable-tests --disable-tools --disable-nls \
     --with-p11-kit --with-included-unistring --with-default-trust-store-pkcs11=pkcs11: \
     --prefix="$prefix/gnutls"
 fi

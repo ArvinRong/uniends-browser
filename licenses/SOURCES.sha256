@@ -12,7 +12,7 @@ a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c  LGPL-3.0.txt  
 fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85  MPL-2.0.txt  MPL-2.0
 5f787c1dee3c56547f09ccc2906ab5f5293c4d8dd6c8654e573216c38e908dbd  Skia.txt  wpewebkit-2.54.2/Source/ThirdParty/skia/LICENSE
 0b5d3a7cc325942567373b0ecd757d07c132e0ebd7c97bfc63f7e1a76094edb4  WebCore-Apple.txt  wpewebkit-2.54.2/Source/WebCore/LICENSE-APPLE
-fbce8eabfc5fccd2038acaf3df63c90f7e7c8317f5843a9935495222363d1761  WebKit-patch-notices.txt  wpewebkit-2.54.2 with BB10 port headers and Git snapshot dates
+01224e88cd81a15ae50330f62f4cc276bfa2eb68e064d6a9ad54bdd866a32d8b  WebKit-patch-notices.txt  wpewebkit-2.54.2 with BB10 port headers and Git snapshot dates
 cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c  WebP-PATENTS.txt  libwebp-1.3.2/PATENTS
 5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf  WebP.txt  libwebp-1.3.2/COPYING
 2e1ba993904df807a10c3eda1e5c272338edc35674b679773a8b3ad460731054  p11-kit.txt  p11-kit-0.25.3/COPYING

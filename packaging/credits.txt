@@ -1,0 +1,22 @@
+Uniends Browser
+Copyright and third-party notices
+
+The MIT license below covers Rongl's original contributions. Separate terms
+apply to third-party code, data, artwork and platform components. The software
+uses WPE WebKit, including LGPL and BSD components. The libraries covered by
+the GNU Library or Lesser General Public License are provided without warranty
+under their respective license terms. The WebKit patch notices identify
+modified files. Retain all applicable notices when making copies.
+
+This software is based in part on the work of the Independent JPEG Group.
+Portions of this software are copyright © 1996-2023 The FreeType Project
+(www.freetype.org). All rights reserved.
+The public suffix data comes from https://publicsuffix.org/list/ (MPL 2.0).
+The Mozilla CA certificate extract comes from https://curl.se/docs/caextract.html.
+
+For local source builds see THIRD_PARTY_NOTICES.md, docs/DEPENDENCIES.md and
+docs/RELINKING.md in the matching source tree for the library sources, port
+patches and instructions for rebuilding with modified libraries. The source
+package and these notices have different purposes. The texts below also cover
+optional files and tools from upstream source packages. Some notices apply
+only to the particular portions identified there.

@@ -11,9 +11,10 @@ export CPPFLAGS="-I$root/sysroot/include"
 export LDFLAGS="-L$root/sysroot/lib"
 export PKG_CONFIG_LIBDIR="$root/sysroot/lib/pkgconfig"
 python3 "$task/patch-gnutls-qnx.py"
-if ! test -f config.status || grep -q '^#define HAVE_KERN_ARND 1' config.h; then
+# The engine uses GnuTLS' C API. Its optional C++ bindings require libstdc++.
+if ! test -f config.status || ! grep -q -- '--disable-cxx' config.status || grep -q '^#define HAVE_KERN_ARND 1' config.h; then
     "$root/deps/gnutls28-3.8.3/configure" --host=arm-blackberry-qnx8eabi --build=x86_64-pc-linux-gnu \
-        --disable-shared --enable-static --disable-doc --disable-tests --disable-tools --disable-nls \
+        --disable-cxx --disable-shared --enable-static --disable-doc --disable-tests --disable-tools --disable-nls \
         --without-p11-kit --without-idn --with-included-unistring --prefix="$root/sysroot"
 fi
 make -j"$JOBS"

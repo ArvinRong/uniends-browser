@@ -24,9 +24,6 @@
 #include <jsc/JSCValue.h>
 #include <math.h>
 #include <sys/keycodes.h>
-#include "bb10-ime-dispatch.h"
-#include "bb10-ime-session-registry.h"
-#include "bb10-imf-service.h"
 #include "bb10-tls-backend.h"
 #include "bb10-script-dialog.h"
 #include "bb10-selection-geometry.h"

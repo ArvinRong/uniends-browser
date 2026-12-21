@@ -18,15 +18,18 @@ export APP_ROOT="$base" QNX_VERSION=qnx800 HOST_SYSTEM=x86_64-linux HOST_CPU_COU
 export BBNDK_ABI=arm-unknown-nto-qnx8.0.0eabi
 source "$repo/scripts/qnx-env.sh"
 export PATH="$base/host-tools/bin:$PATH"
-if [[ ! -f "$base/.uniends-toolchain" ]]; then
+if [[ ! -f "$base/.uniends-toolchain-raw-v1" ]]; then
     mkdir -p "$base"
     [[ -z $(ls -A "$base") ]] || { echo 'Choose a new, empty parent directory' >&2; exit 2; }
     mkdir -p "$base/builder/bin" "$base/downloads"
-    cp "$builder/"{binutils-2.35,gcc-9.3.0,qnx-include}.patch.tar.gz "$base/builder/"
+    cp "$builder/"{binutils-2.35,gcc-9.3.0}.patch.tar.gz "$base/builder/"
     cp "$dist/"{autoconf-2.69,binutils-2.35,gcc-9.3.0}.tar.xz "$base/downloads/"
     # Only ARM objects and the C headers are needed from the Windows SDK.
     # Do not copy the Windows host's DLLs or deployment tools to Linux.
-    sed -e 's|^DIST_DIR=.*|DIST_DIR="$APP_ROOT/downloads"|' \
+    # Keep the SDK include tree intact. The pinned builder normally patches
+    # it for GNU libstdc++, which this Clang/libc++ port does not build.
+    sed -e '/# patch QNX headers/,/rm qnx-include.patch/d' \
+        -e 's|^DIST_DIR=.*|DIST_DIR="$APP_ROOT/downloads"|' \
         -e '/cp -r .*BBNDK_HOST.*usr\/lib\/\*/d' -e '/cp .*WORK_DIR.*\/bin\/\*/d' \
         "$builder/build.sh" > "$base/builder/build.sh"
     printf 'unset PYTHONPATH\n' > "$base/builder/env.sh"
@@ -44,16 +47,20 @@ doExtract() {
     done
 }
 EOF
-    touch "$base/.uniends-toolchain"
+    touch "$base/.uniends-toolchain-raw-v1"
 fi
 if [[ ! -x "$base/host-tools/bin/autoconf" ]]; then
     tar -xf "$base/downloads/autoconf-2.69.tar.xz" -C "$base"
     (cd "$base/autoconf-2.69"; ./configure --prefix="$base/host-tools"; make -j"$JOBS"; make install)
 fi
 cd "$base/builder"
-bash build.sh all build
-bash build.sh all install
-python3 "$repo/deps/adjust-headers.py" sdk "$QNX_INC"
+bash build.sh binutils install
+bash build.sh gcc install
+bash build.sh libgcc install
+# Binutils adds host headers such as bfd.h to the prefix. Compare every
+# SDK file by relative name and actual bytes, including on a resumed build.
+python3 "$repo/tests/check-sdk-headers.py" "$BBNDK_TARGET/usr/include" "$QNX_INC"
+(cd "$QNX_INC" && sha256sum --quiet -c "$repo/deps/sdk-headers.sha256")
 "$QNX_BIN/$QNX_ABI-gcc" -dumpversion
 test -f "$QNX_PREBUILT_GCCLIB/../4.8.3/libatomic.a"
 test -f "$QNX_PREBUILT/usr/lib/libscreen.so"
