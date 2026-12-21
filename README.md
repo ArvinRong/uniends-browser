@@ -18,7 +18,7 @@ Uniends Browser runs as a separate Cascades application. It keeps the address ba
 
 ## Getting started
 
-The project provides source code, build scripts and **unsigned BAR builds for Development Mode**. It does not provide signed packages, signing keys or a signing service.
+This source distribution includes build scripts for creating an **unsigned Development Mode BAR** with your own BlackBerry 10 SDK. No SDK, prebuilt BAR, signing keys or signing service are included. See the [source and runtime review](docs/DISTRIBUTION.md) before sharing a build.
 
 - **Install a build** — Check the BAR against the matching SHA-256 value and follow the [installation guide](docs/INSTALL.md). Your device must accept unsigned development packages.
 - **Build from source** — Supply the BB10 SDK, [prepare the toolchain and dependencies](docs/DEPENDENCIES.md), then [compile WebKit and package the browser](docs/BUILD.md).

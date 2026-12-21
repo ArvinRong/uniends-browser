@@ -6,6 +6,17 @@ The [three Classic screenshots](README.md#on-the-blackberry-classic) were suppli
 
 The [source index](licenses/SOURCES.sha256) records the exact upstream paths and SHA-256 values of selected license texts. The [relinking guide](docs/RELINKING.md) maps the build inputs and describes how to replace a static dependency. These materials support source review. Binary distribution still requires review of the actual package and the method for providing corresponding source.
 
+## Ported source
+
+[WebKit patch notices](licenses/WebKit-patch-notices.txt) index every file in the BB10 diff and preserve associated headers and dated changes. The four paths added to the upstream tree include three JavaScriptCore files retaining Apple BSD terms. The port's QNXAlignedAllocation.h is a project addition. Keep the notices together with the patch.
+
+- WTF Int128.cpp and Int128.h carry copyright 2017 The Abseil Authors, under the [Apache License 2.0](licenses/Apache-2.0.txt). The LLVM exception applies only to components that grant it.
+- The generated simdutf header is accompanied by [the upstream MIT notice](licenses/simdutf.txt). Skia changes are subject to the [Skia terms](licenses/Skia.txt) and individual notices.
+- For the two xdgmime headers retain the offered LGPL alternative and the original dual-license notices. See [Library GPL 2](licenses/LGPL-2.0.txt) and [LGPL 2.1](licenses/LGPL-2.1.txt). Check each file's version and later-version permission separately.
+- Preserve the upstream BSD conditions, disclaimers and credits in any required binary materials. A patch inventory covers only the ported files. Additional unmodified code enters the binary.
+
+See the [distribution review](docs/DISTRIBUTION.md) for the boundary between this repository and generated artifacts.
+
 ## Evidence
 
 The exact revisions and archive checksums are in [WPE](patches/upstream.sha256), [dependency sources](deps/sources.sha256), [GNU tools](deps/gnu.sha256) and [the external builder](deps/builder.sha256). Match the source commit, toolchain, archive set, build configuration and package hash. Review the final linker inputs, including static archives, in the generated Ninja build. ELF dynamic dependencies alone omit statically linked code. A link input can include unused objects.

@@ -47,6 +47,13 @@ def collect():
             path.relative_to(root.resolve())
             add(root.name + "/" + name, path.read_bytes())
 
+    for entry in (repo / "licenses/SOURCES.sha256").read_text().splitlines():
+        expected, filename, _ = entry.split("  ")
+        data = (repo / "licenses" / filename).read_bytes()
+        if sha256(data).hexdigest() != expected:
+            raise ValueError(filename)
+        add("project/licenses/" + filename, data)
+    add("project/LICENSE", (repo / "LICENSE").read_bytes())
     include(wpe, "Source/WebCore/LICENSE-APPLE Source/JavaScriptCore/COPYING.LIB Source/ThirdParty/skia/LICENSE")
     for path in sorted((wpe / "Source").rglob("*")):
         if path.is_file() and path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE", "PATENTS")):
@@ -54,9 +61,15 @@ def collect():
             if name not in records:
                 add(name, path.read_bytes())
     for path in sorted((wpe / "Source/ThirdParty/xdgmime/src").glob("*.[ch]")):
-        header = path.read_bytes().split(b"*/", 1)[0]
-        if b"Copyright" in header:
-            add("xdgmime/" + path.name, header + b"*/")
+        # Several files begin with a separate editor-mode comment.
+        blocks = path.read_bytes().split(b"*/")
+        for block in blocks[:-1]:
+            block = block.strip()
+            if not block.startswith(b"/*"):
+                break
+            if b"Copyright" in block:
+                add("xdgmime/" + path.name, block + b"*/")
+                break
     include(gcc, "COPYING.RUNTIME COPYING3")
     covered = set()
     for name, digest in pins():

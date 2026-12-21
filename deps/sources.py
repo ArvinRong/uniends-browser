@@ -19,7 +19,7 @@ def check(file, expected):
         raise ValueError('Wrong SHA256: ' + file.name)
 
 
-def inputs(folder, obtain=None):
+def inputs(folder, obtain=None, *, verified=None):
     """Always verify the pinned .dsc before trusting its filenames and digests."""
     def require(package, name, digest):
         if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9+_.~-]*', name):
@@ -28,6 +28,8 @@ def inputs(folder, obtain=None):
         if obtain and not file.exists():
             obtain(package, file, digest)
         check(file, digest)
+        if verified:
+            verified(file, digest)
         return file
 
     for name, digest in pins():

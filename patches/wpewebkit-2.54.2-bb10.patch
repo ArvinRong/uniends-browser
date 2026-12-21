@@ -566,10 +566,15 @@ index d94ceb5..01baef6 100644
      return result;
  }
 diff --git a/Source/JavaScriptCore/runtime/JSCJSValue.h b/Source/JavaScriptCore/runtime/JSCJSValue.h
-index a135398..ab21be1 100644
+index a135398..b06dfd1 100644
 --- a/Source/JavaScriptCore/runtime/JSCJSValue.h
 +++ b/Source/JavaScriptCore/runtime/JSCJSValue.h
-@@ -22,6 +22,8 @@
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  *  Copyright (C) 1999-2001 Harri Porten (porten@kde.org)
+  *  Copyright (C) 2001 Peter Kelly (pmk@post.com)
+@@ -22,6 +23,8 @@
  
  #pragma once
  
@@ -5257,10 +5262,15 @@ index f4bf993..247187f 100644
  
  std::string BuildShaderErrorMessage(const char* shader, const char* errors) {
 diff --git a/Source/ThirdParty/xdgmime/src/xdgmimecache.h b/Source/ThirdParty/xdgmime/src/xdgmimecache.h
-index c631d48..079a8ef 100644
+index c631d48..223ab26 100644
 --- a/Source/ThirdParty/xdgmime/src/xdgmimecache.h
 +++ b/Source/ThirdParty/xdgmime/src/xdgmimecache.h
-@@ -32,6 +32,7 @@
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /* -*- mode: C; c-file-style: "gnu" -*- */
+ /* xdgmimecache.h: Private file.  Datastructure for mmapped caches.
+  *
+@@ -32,6 +33,7 @@
  typedef struct _XdgMimeCache XdgMimeCache;
  
  #ifdef XDG_PREFIX
@@ -5269,10 +5279,15 @@ index c631d48..079a8ef 100644
  #define _xdg_mime_cache_ref                           XDG_RESERVED_ENTRY(cache_ref)
  #define _xdg_mime_cache_unref                         XDG_RESERVED_ENTRY(cache_unref)
 diff --git a/Source/ThirdParty/xdgmime/src/xdgmimeint.h b/Source/ThirdParty/xdgmime/src/xdgmimeint.h
-index 9e8b2cb..1b36e6e 100644
+index 9e8b2cb..786677a 100644
 --- a/Source/ThirdParty/xdgmime/src/xdgmimeint.h
 +++ b/Source/ThirdParty/xdgmime/src/xdgmimeint.h
-@@ -46,6 +46,7 @@ typedef unsigned short xdg_uint16_t;
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /* -*- mode: C; c-file-style: "gnu" -*- */
+ /* xdgmimeint.h: Internal defines and functions.
+  *
+@@ -46,6 +47,7 @@ typedef unsigned short xdg_uint16_t;
  typedef unsigned int   xdg_uint32_t;
  
  #ifdef XDG_PREFIX
@@ -5281,10 +5296,15 @@ index 9e8b2cb..1b36e6e 100644
  #define _xdg_utf8_to_ucs4    XDG_RESERVED_ENTRY(utf8_to_ucs4)
  #define _xdg_ucs4_to_lower   XDG_RESERVED_ENTRY(ucs4_to_lower)
 diff --git a/Source/WTF/wtf/Int128.cpp b/Source/WTF/wtf/Int128.cpp
-index 7b11278..4e9e67b 100644
+index 7b11278..e1e695c 100644
 --- a/Source/WTF/wtf/Int128.cpp
 +++ b/Source/WTF/wtf/Int128.cpp
-@@ -17,9 +17,11 @@
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ // Copyright 2017 The Abseil Authors.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -17,9 +18,11 @@
  
  #include <stddef.h>
  #include <cassert>
@@ -5296,7 +5316,7 @@ index 7b11278..4e9e67b 100644
  #include <string>
  #include <type_traits>
  #include <wtf/MathExtras.h>
-@@ -127,6 +129,7 @@ UInt128Impl operator%(UInt128Impl lhs, UInt128Impl rhs) {
+@@ -127,6 +130,7 @@ UInt128Impl operator%(UInt128Impl lhs, UInt128Impl rhs) {
    return remainder;
  }
  
@@ -5304,7 +5324,7 @@ index 7b11278..4e9e67b 100644
  namespace {
  
  static std::string UInt128ToFormattedString(UInt128Impl v, std::ios_base::fmtflags flags) {
-@@ -197,6 +200,8 @@ std::ostream& operator<<(std::ostream& os, UInt128Impl v) {
+@@ -197,6 +201,8 @@ std::ostream& operator<<(std::ostream& os, UInt128Impl v) {
    return os << rep;
  }
  
@@ -5313,7 +5333,7 @@ index 7b11278..4e9e67b 100644
  namespace {
  
  static UInt128Impl NODELETE UnsignedAbsoluteValue(Int128Impl v) {
-@@ -255,6 +260,7 @@ Int128Impl operator%(Int128Impl lhs, Int128Impl rhs) {
+@@ -255,6 +261,7 @@ Int128Impl operator%(Int128Impl lhs, Int128Impl rhs) {
                      UInt128Low64(remainder));
  }
  
@@ -5321,7 +5341,7 @@ index 7b11278..4e9e67b 100644
  std::ostream& operator<<(std::ostream& os, Int128Impl v) {
    std::ios_base::fmtflags flags = os.flags();
    std::string rep;
-@@ -299,6 +305,7 @@ std::ostream& operator<<(std::ostream& os, Int128Impl v) {
+@@ -299,6 +306,7 @@ std::ostream& operator<<(std::ostream& os, Int128Impl v) {
  
    return os << rep;
  }
@@ -5330,10 +5350,15 @@ index 7b11278..4e9e67b 100644
  void printInternal(PrintStream& out, UInt128 value)
  {
 diff --git a/Source/WTF/wtf/Int128.h b/Source/WTF/wtf/Int128.h
-index 23760d9..c426218 100644
+index 23760d9..e56cbc7 100644
 --- a/Source/WTF/wtf/Int128.h
 +++ b/Source/WTF/wtf/Int128.h
-@@ -207,7 +207,9 @@ class UInt128Impl {
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ //
+ // Copyright 2017 The Abseil Authors.
+ //
+@@ -207,7 +208,9 @@ class UInt128Impl {
  };
  
  // allow UInt128Impl to be logged
@@ -5343,7 +5368,7 @@ index 23760d9..c426218 100644
  
  // TODO(strel) add operator>>(std::istream&, UInt128Impl)
  
-@@ -406,7 +408,9 @@ class Int128Impl {
+@@ -406,7 +409,9 @@ class Int128Impl {
  #endif  // byte order
  };
  
@@ -5534,10 +5559,15 @@ index bdd219a..9efd68d 100644
      list(APPEND WTF_SOURCES
          linux/MemoryFootprintLinux.cpp
 diff --git a/Source/WTF/wtf/StackBounds.cpp b/Source/WTF/wtf/StackBounds.cpp
-index d928bed..8ac7def 100644
+index d928bed..6d7df7d 100644
 --- a/Source/WTF/wtf/StackBounds.cpp
 +++ b/Source/WTF/wtf/StackBounds.cpp
-@@ -43,7 +43,10 @@
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  *  Copyright (C) 2003-2019 Apple Inc. All rights reserved.
+  *  Copyright (C) 2007 Eric Seidel <eric@webkit.org>
+@@ -43,7 +44,10 @@
  #endif
  
  #if OS(QNX)
@@ -5549,7 +5579,7 @@ index d928bed..8ac7def 100644
  #endif
  
  #endif
-@@ -85,12 +88,19 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+@@ -85,12 +89,19 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
  
  StackBounds StackBounds::currentThreadStackBoundsInternal()
  {
@@ -5853,10 +5883,15 @@ index 6b75aea..aaee2a6 100644
          // Increment the platform touch id by 1 to avoid storing a key of 0 in the hashmap.
          unsigned touchPointTargetKey = point.id() + 1;
 diff --git a/Source/WebCore/page/LocalFrameView.cpp b/Source/WebCore/page/LocalFrameView.cpp
-index 816c6d8..b088781 100644
+index 816c6d8..be4bbcc 100644
 --- a/Source/WebCore/page/LocalFrameView.cpp
 +++ b/Source/WebCore/page/LocalFrameView.cpp
-@@ -27,6 +27,10 @@
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  * Copyright (C) 1998, 1999 Torben Weis <weis@kde.org>
+  *                     1999 Lars Knoll <knoll@kde.org>
+@@ -27,6 +28,10 @@
  #include "config.h"
  #include "LocalFrameView.h"
  
@@ -6674,10 +6709,15 @@ index f7ad5f6..1990153 100644
  }
  
 diff --git a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStore.cpp b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStore.cpp
-index 07aabf6..b97bd91 100644
+index 07aabf6..a733814 100644
 --- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStore.cpp
 +++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedBackingStore.cpp
-@@ -86,8 +86,22 @@ void CoordinatedBackingStore::paintToTextureMapper(TextureMapper& textureMapper,
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  Copyright (C) 2012 Nokia Corporation and/or its subsidiary(-ies)
+ 
+@@ -86,8 +87,22 @@ void CoordinatedBackingStore::paintToTextureMapper(TextureMapper& textureMapper,
      }();
  #endif
  
@@ -6715,10 +6755,15 @@ index aa939ae..263d748 100644
  #include "CoordinatedBackingStore.h"
  #include "CoordinatedBackingStoreProxy.h"
 diff --git a/Source/WebCore/rendering/RenderBlockFlow.cpp b/Source/WebCore/rendering/RenderBlockFlow.cpp
-index 42c5128..19f7f46 100644
+index 42c5128..344efb2 100644
 --- a/Source/WebCore/rendering/RenderBlockFlow.cpp
 +++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
-@@ -3920,6 +3920,12 @@ PositionWithAffinity RenderBlockFlow::positionForPointWithInlineChildren(const L
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  * Copyright (C) 1999 Lars Knoll (knoll@kde.org)
+  *           (C) 1999 Antti Koivisto (koivisto@kde.org)
+@@ -3920,6 +3921,12 @@ PositionWithAffinity RenderBlockFlow::positionForPointWithInlineChildren(const L
      }
  
      bool moveCaretToBoundary = protect(protect(frame())->editor())->behavior().shouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom();
@@ -6732,10 +6777,15 @@ index 42c5128..19f7f46 100644
      if (!moveCaretToBoundary && !closestBox && lastLineBoxWithChildren) {
          // y coordinate is below last root line box, pretend we hit it
 diff --git a/Source/WebCore/rendering/RenderText.cpp b/Source/WebCore/rendering/RenderText.cpp
-index 3995f10..e795b05 100644
+index 3995f10..bdfc1aa 100644
 --- a/Source/WebCore/rendering/RenderText.cpp
 +++ b/Source/WebCore/rendering/RenderText.cpp
-@@ -385,7 +385,16 @@ static LayoutRect selectionRectForTextBox(const InlineIterator::TextBox& textBox
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  * (C) 1999 Lars Knoll (knoll@kde.org)
+  * (C) 2000 Dirk Mueller (mueller@kde.org)
+@@ -385,7 +386,16 @@ static LayoutRect selectionRectForTextBox(const InlineIterator::TextBox& textBox
      auto selectionRect = LayoutRect { 0, lineSelectionRect.y(), textBox.logicalWidth(), lineSelectionRect.height() };
  
      auto textRun = textBox.textRun();
@@ -7467,10 +7517,15 @@ index 64bcde9..208a499 100644
      if (execDirectory) {
          String processPath = FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(execDirectory), processName);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index e988d2a..6a74691 100644
+index e988d2a..32365e7 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-@@ -5304,6 +5304,8 @@ gboolean webkit_web_view_get_tls_info(WebKitWebView* webView, GTlsCertificate**
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  * Portions Copyright (c) 2011 Motorola Mobility, Inc. All rights reserved.
+  * Copyright (C) 2014 Collabora Ltd.
+@@ -5304,6 +5305,8 @@ gboolean webkit_web_view_get_tls_info(WebKitWebView* webView, GTlsCertificate**
  #define SNAPSHOT_TYPE WebKitImage*
  #endif
  
@@ -7479,7 +7534,7 @@ index e988d2a..6a74691 100644
  /**
   * webkit_web_view_get_snapshot:
   * @web_view: a #WebKitWebView
-@@ -5340,8 +5342,22 @@ void webkit_web_view_get_snapshot(WebKitWebView* webView, WebKitSnapshotRegion r
+@@ -5340,8 +5343,22 @@ void webkit_web_view_get_snapshot(WebKitWebView* webView, WebKitSnapshotRegion r
      if (options & WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND)
          snapshotOptions.add(SnapshotOption::TransparentBackground);
  
@@ -7503,7 +7558,7 @@ index e988d2a..6a74691 100644
          if (handle) {
              if (auto bitmap = ShareableBitmap::create(WTF::move(*handle), SharedMemory::Protection::ReadOnly)) {
  #if ENABLE(2022_GLIB_API)
-@@ -6146,3 +6162,623 @@ WebKitImageList* webkit_web_view_get_page_icons(WebKitWebView* webView)
+@@ -6146,3 +6163,623 @@ WebKitImageList* webkit_web_view_get_page_icons(WebKitWebView* webView)
      return webView->priv->pageIcons.get();
  }
  #endif
@@ -8499,10 +8554,15 @@ index c3ca21d..1d6402f 100644
      bool m_viewWasAlreadyInFullScreen { false };
  #endif
 diff --git a/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.cpp b/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.cpp
-index 33855a8..567a234 100644
+index 33855a8..3a55d99 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.cpp
-@@ -123,12 +123,15 @@ static void webkitInputMethodContextImplWPEGetPreedit(WebKitInputMethodContext*
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  * Copyright (C) 2024 Igalia S.L.
+  *
+@@ -123,12 +124,15 @@ static void webkitInputMethodContextImplWPEGetPreedit(WebKitInputMethodContext*
          if (wpeUnderlines) {
              for (auto* it = wpeUnderlines; it; it = g_list_next(it)) {
                  auto* wpeUnderline = static_cast<WPEInputMethodUnderline*>(it->data);
@@ -8521,7 +8581,7 @@ index 33855a8..567a234 100644
  
                  *underlines = g_list_prepend(*underlines, underline);
              }
-@@ -165,6 +168,15 @@ static void webkitInputMethodContextImplWPENotifyCursorArea(WebKitInputMethodCon
+@@ -165,6 +169,15 @@ static void webkitInputMethodContextImplWPENotifyCursorArea(WebKitInputMethodCon
      wpe_input_method_context_set_cursor_area(priv->context.get(), x, y, width, height);
  }
  
@@ -8538,10 +8598,15 @@ index 33855a8..567a234 100644
  {
      auto* priv = WEBKIT_INPUT_METHOD_CONTEXT_IMPL_WPE(context)->priv;
 diff --git a/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.h b/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.h
-index 6ba10fd..0bb7775 100644
+index 6ba10fd..2371fa7 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WebKitInputMethodContextImplWPE.h
-@@ -26,6 +26,9 @@
+@@ -1,3 +1,4 @@
++/* Modified for the Uniends Browser BB10 port. Project snapshot dates: 2026-12-20. Change notice added 2026-12-21. */
+ /*
+  * Copyright (C) 2024 Igalia S.L.
+  *
+@@ -26,6 +27,9 @@
  #include <glib-object.h>
  
  typedef struct _WPEView WPEView;
@@ -8551,7 +8616,7 @@ index 6ba10fd..0bb7775 100644
  
  G_BEGIN_DECLS
  
-@@ -33,6 +36,9 @@ G_BEGIN_DECLS
+@@ -33,6 +37,9 @@ G_BEGIN_DECLS
  G_DECLARE_FINAL_TYPE (WebKitInputMethodContextImplWPE, webkit_input_method_context_impl_wpe, WEBKIT, INPUT_METHOD_CONTEXT_IMPL_WPE, WebKitInputMethodContext)
  
  WebKitInputMethodContext* webkitInputMethodContextImplWPENew(WPEView *view);

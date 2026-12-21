@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$RebuiltEngine, [switch]$RebuiltDependencies)
+param([switch]$RebuiltEngine, [switch]$RebuiltDependencies, [switch]$LinkMaps)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $src = 'src'
@@ -84,6 +84,7 @@ try {
     # The Cascades library list needs RTTI even when the host itself loads successfully.
     $flags = @('-V4.8.3,gcc_ntoarmv7le_cpp-ne','-lang-c++','-O2','-Wc,-std=gnu++11','-DQT_NO_DEBUG','-fPIC','-shared','-frtti',
         '-fno-exceptions',"-L$arm/usr/lib/qt4/lib","-L$arm/lib/gcc/4.6.3",'-Wl,-z,defs','-Wl,--allow-shlib-undefined')
+    if ($LinkMaps) { $flags += "-Wl,-Map,$build/cascades.map" }
     $libs = @("$deps/libsqlite3-qnx.a","$deps/libbb10-aeabi.a",'-lbbcascades','-lbbdevice','-lbbsystem','-lbb','-lQtCore',
         '-lQtGui','-lbps','-lscreen','-lclipboard','-lm','-o',$hostFile)
     Invoke-BrowserTool 'qcc.exe' ($flags + $includes + $cpp + $objects + $libs)
@@ -91,6 +92,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or !($symbols -match '\btypeinfo for LibraryItems::Item$')) { throw 'Missing list item RTTI' }
     $bootstrapFlags = @($cCompiler,'-lang-c','-Wc,-std=c99','-D_QNX_SOURCE','-Wall','-Wextra','-Werror',
         "$src/bootstrap.c",'-o',"$stage/bootstrap")
+    if ($LinkMaps) { $bootstrapFlags += "-Wl,-Map,$build/bootstrap.map" }
     if (!$RebuiltEngine) { $bootstrapFlags += '-DBB10_REFERENCE_ENGINE' }
     Invoke-BrowserTool 'qcc.exe' $bootstrapFlags
     Set-Location -LiteralPath $stage

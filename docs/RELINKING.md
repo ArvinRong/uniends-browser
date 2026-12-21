@@ -37,3 +37,37 @@ python3 scripts/collect-notices.py
 ## Distribution review
 
 The MIT grant for original contributions permits modification. Other components keep their own terms. For a BAR, assemble the exact covered sources, modifications, build and installation instructions, full notices and any additional application code or linkable objects required under the applicable licenses. Verify actual relinking by a recipient and review any signing limitations. A list of hashes or a link to a different upstream revision is insufficient for that review. These steps do not authorize redistributing the BlackBerry SDK or signing material.
+
+## Prepare an offline source review kit
+
+Run [prepare-source-kit.py](../scripts/prepare-source-kit.py) on Linux with a clean Git checkout and the variables from [Dependencies](DEPENDENCIES.md). The kit is a local review artifact. It must be checked against a specific release before distribution.
+
+```sh
+python3 scripts/prepare-source-kit.py
+rev=$(git rev-parse --short=12 HEAD)
+kit="$PWD/out/source-review-$rev.tar"
+dir=$(mktemp -d)
+tar -xf "$kit" -C "$dir"
+(cd "$dir" && sha256sum --quiet -c SHA256SUMS)
+```
+
+The project tree is under `project/`. The `REVISION` file records the commit. The included `dist/` holds the original WebKit archive, the pinned Ubuntu descriptors and payloads, LLVM, the public suffix data, three GNU archives and the public CA bundle. Set BB10_SOURCES to the extracted dist/ubuntu, BB10_GNU_SOURCES to dist/gnu, WPE_ARCHIVE and BB10_CA_BUNDLE to the matching files in dist. Follow [Build](BUILD.md) using the extracted project. Recompute checksums after any intentional changes and preserve the patch against the original.
+
+The kit excludes the SDK, external builder and its patch archives, local toolchain and object files. Verify separate availability and rights for any required builder changes, especially if relying on runtime exceptions. Supply the applicable materials for the actual libraries you use, including additional local modifications. Review license notices in full. Keep any prerequisite with unresolved rights out of a public attachment. The kit alone does not resolve these issues.
+
+## Substitute a static library in a local build
+
+Use a trusted local Ninja build configured with the documented compiler environment. The helper reuses its existing objects and response files. It accepts explicitly linked archives with matching basenames. It checks that replaced members contribute sections and rejects retained libcS.a members. Changes to headers, ABI or library dependencies require a fresh build.
+
+```sh
+source scripts/qnx-env.sh
+# First rebuild the changed GLib archive separately for the same ARM ABI.
+python3 scripts/relink-engine.py out/changed /path/to/modified/libglib-2.0.a
+cp out/runtime/{libWPEInjectedBundle.so,WPEWebProcess,WPENetworkProcess} out/changed/
+python3 tests/check-engine.py out/changed
+(cd out/changed && sha256sum libWPEWebKit-2.0.so.1 libWPEInjectedBundle.so WPEWebProcess WPENetworkProcess > engine.sha256)
+```
+
+Verify the intended change in the new ELF. In a separate packaging checkout, copy the four changed-set ELF files to out/runtime and the generated engine.sha256 to out. Stage the trust libraries, CA data, host dependencies and trust manifest from the matching build. Follow the Windows steps in [Build](BUILD.md) with both rebuilt switches. Verify the BAR before [installing it](INSTALL.md). Keep the baseline and modified outputs separate.
+
+The [distribution review](DISTRIBUTION.md) lists additional checks for the SDK and other runtime components.

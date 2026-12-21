@@ -49,15 +49,20 @@ for name in sqlite-amalgamation sqlite-target icu brotli images expat freetype h
 done
 build_platform() {
     for name in glib fontconfig; do
-        step "$name-config" bash "$task/configure-$name.sh"
+        # A prefix built before the shared-libc change needs all three steps again.
+        local version=$name
+        if [[ $name = fontconfig ]]; then
+            version="fontconfig-$(cat "$task/configure-fontconfig.sh" "$task/fontconfig-qnx.ini" | sha256sum | cut -c1-16)"
+        fi
+        step "$version-config" bash "$task/configure-$name.sh"
         targets=()
         if [[ $name = glib ]]; then
             # The runtime needs static libraries and headers, not target-side CLI utilities.
             targets=(glib/libglib-2.0.a gobject/libgobject-2.0.a gmodule/libgmodule-2.0.a
                      gthread/libgthread-2.0.a gio/libgio-2.0.a girepository/libgirepository-2.0.a)
         fi
-        step "$name" ninja -C "$root/build/$name-qnx" -j"$JOBS" "${targets[@]}"
-        step "$name-install" bash "$task/install-meson-devel.sh" "$name-qnx"
+        step "$version" ninja -C "$root/build/$name-qnx" -j"$JOBS" "${targets[@]}"
+        step "$version-install" bash "$task/install-meson-devel.sh" "$name-qnx"
     done
     step glib-headers python3 "$repo/deps/adjust-headers.py" glib "$root/sysroot/include"
     step host-tasn1 host_tasn1
